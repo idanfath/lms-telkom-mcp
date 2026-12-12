@@ -52,6 +52,7 @@ test("switch servers and reconnect without sharing the original pairing", async 
   const elements = {};
   const prefs = {};
   const grants = new Set();
+  let denied = false;
   globalThis.document = {
     querySelector: (selector) => (elements[selector] ??= {}),
   };
@@ -65,6 +66,7 @@ test("switch servers and reconnect without sharing the original pairing", async 
     },
     permissions: {
       request: async ({ origins }) => {
+        if (denied) return false;
         grants.add(origins[0]);
         return true;
       },
@@ -94,4 +96,13 @@ test("switch servers and reconnect without sharing the original pairing", async 
   await elements["#disconnect"].onclick();
   await save("https://a.example.org");
   assert.equal(prefs.sync.key, "pair");
+
+  await elements["#disconnect"].onclick();
+  denied = true;
+  elements["#url"].value = "https://c.example.org";
+  elements["#interval"].value = "7";
+  await elements.form.onsubmit({ preventDefault() {} });
+  assert.equal(prefs.sync, undefined);
+  assert.equal(elements["#url"].value, "https://c.example.org");
+  assert.equal(elements["#interval"].value, "7");
 });

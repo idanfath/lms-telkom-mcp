@@ -5,6 +5,8 @@ const url = document.querySelector("#url");
 const interval = document.querySelector("#interval");
 const save = document.querySelector("#save");
 const disconnect = document.querySelector("#disconnect");
+const connection = document.querySelector("#connection");
+const hint = document.querySelector("#url-hint");
 const status = document.querySelector("[role=status]");
 let current;
 
@@ -13,20 +15,32 @@ async function load() {
   url.value = current?.origin || "";
   url.readOnly = Boolean(current);
   interval.value = current?.minutes || 1;
-  disconnect.hidden = !current;
+  connection.hidden = !current;
+  hint.textContent = current
+    ? "Putuskan koneksi dulu untuk mengganti server."
+    : "Alamat HTTPS tanpa path atau port.";
   save.textContent = current ? "Simpan pengaturan" : "Simpan server";
   form.hidden = false;
 }
 
 async function update(operation) {
   save.disabled = disconnect.disabled = true;
-  status.textContent = "";
+  status.textContent = status.className = "";
+  const typed = [url.value, interval.value];
+  let failed = false;
   try {
     await operation();
   } catch (error) {
     status.textContent = error.message;
+    status.className = "error";
+    failed = true;
   } finally {
     await load();
+    // Keep unsaved input so a denied permission can be retried.
+    if (failed) {
+      if (!current) url.value = typed[0];
+      interval.value = typed[1];
+    }
     save.disabled = disconnect.disabled = false;
   }
 }

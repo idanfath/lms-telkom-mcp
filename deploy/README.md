@@ -124,7 +124,7 @@ are picked up on the next decision.
    session and exam status before applying it, then verifies locally.
    It does not reload coursework tabs or report results back to the API.
 
-To switch servers, choose **Pengaturan server**, then **Putuskan koneksi**.
+To switch servers, choose **Pengaturan server**, then **Putuskan**.
 This stops local sync and removes the old host permission. It leaves LMS and
 Cloudflare logins untouched and keeps the previous pairing for reconnection.
 Only enter a server you control. Each new host has its own device key.
