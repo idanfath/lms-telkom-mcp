@@ -15,6 +15,18 @@ The ZIP in `dist/` contains the extension at its root. Extract it before using
 Load unpacked. The wheel and source archive contain the Python package with
 both console scripts. The image defaults to stdio. Compose starts the sync API.
 
+## Extension only
+
+The extension has its own tags, such as `extension-v2.1.0`. They do not start
+the PyPI and Docker release, which only runs for tags starting with `v`. Push
+main first, then run
+
+```sh
+uv run --locked python scripts/package_extension.py
+gh release create extension-v2.1.0 dist/lms-telkom-extension-2.1.0.zip \
+  --target main --title "Browser extension 2.1.0"
+```
+
 ## First publication
 
 1. Review git history for personal deployment details before publishing a

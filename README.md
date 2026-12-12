@@ -88,6 +88,10 @@ address and check interval are on the settings page.
   <img src="docs/options.png" width="632" alt="Extension settings page with the server address, check interval and disconnect button">
 </p>
 
+Download the ZIP from [Releases](https://github.com/idanfath/lms-telkom-mcp/releases)
+and extract it. Open `brave://extensions`, turn on Developer mode and choose
+**Load unpacked**.
+
 The [deployment guide](deploy/README.md) covers the server, Cloudflare Access,
 pairing, and how to revoke a device.
 
