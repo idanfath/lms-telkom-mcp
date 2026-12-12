@@ -2,6 +2,8 @@
 name = "lms-telkom-mcp"
 version = "2.1.0"
 description = "Standalone stdio MCP server for LMS Telkom"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "anyio>=4,<5",

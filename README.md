@@ -220,3 +220,9 @@ npx --yes @modelcontextprotocol/inspector --cli .venv/bin/python -m lms_telkom_m
 ```
 
 For packages and tagged releases, see [building and releasing](deploy/releases.md).
+
+## License
+
+Copyright (C) 2026 idanfath. Licensed under the [GNU AGPL](LICENSE), version 3
+or later. If you run a modified version for other people over a network, you
+must offer them its source code.

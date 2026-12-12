@@ -1,7 +1,7 @@
 FROM python:3.13-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
 WORKDIR /app
-COPY pyproject.toml uv.lock ./
+COPY pyproject.toml uv.lock LICENSE ./
 COPY src src
 RUN uv sync --locked --no-dev --no-editable --no-cache --no-python-downloads
 
