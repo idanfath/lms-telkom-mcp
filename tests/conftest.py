@@ -1,0 +1,15 @@
+import pytest
+import requests
+
+from lms_telkom_mcp import runtime
+from lms_telkom_mcp.auth.session import SessionCache, SessionManager
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch, tmp_path):
+    monkeypatch.setattr(runtime, "sessions", SessionManager(SessionCache(tmp_path / "auth")))
+    monkeypatch.setattr("lms_telkom_mcp.auth.oidc.CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.delenv("ESTSAUTHPERSISTENT", raising=False)
+    monkeypatch.setenv("LMS_MOODLE_SESSION", "offline-session")
+    monkeypatch.setenv("LMS_FILES_DIR", str(tmp_path))
+    monkeypatch.delattr(requests.adapters.HTTPAdapter, "send")
