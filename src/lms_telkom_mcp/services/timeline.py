@@ -2,12 +2,20 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
 from ..core.config import LMS_DOMAIN
 from ..core.responses import SessionExpired
 from .assign import parse_assign_page_state
+
+# LMS pages show campus time. The server may run in UTC.
+CAMPUS_TZ = ZoneInfo("Asia/Jakarta")
+
+
+def _campus_time(timestamp):
+    return datetime.fromtimestamp(timestamp, CAMPUS_TZ)
 
 
 def _format_moodle_date(date_str):
@@ -53,8 +61,8 @@ def _fetch_action_events(client, timesortfrom, timesortto, limit=50):
 
 def _fetch_monthly_events(client, past_limit, now):
     # Determine which months overlap [past_limit, now]
-    start_dt = datetime.fromtimestamp(past_limit)
-    end_dt = datetime.fromtimestamp(now)
+    start_dt = _campus_time(past_limit)
+    end_dt = _campus_time(now)
 
     year_months = set()
     cur_y, cur_m = start_dt.year, start_dt.month
@@ -307,7 +315,7 @@ def get_timeline(client, days=7, past=0, include_all=False):
             prim_ts = primary_ev.get("timesort") or primary_ev.get("timestart")
             if exp_ts and exp_ts != prim_ts:
                 action_req_ts = exp_ts
-                action_req_date = datetime.fromtimestamp(exp_ts).strftime("%Y-%m-%d %H:%M")
+                action_req_date = _campus_time(exp_ts).strftime("%Y-%m-%d %H:%M")
 
         dated_items.append((primary_ev, is_past, action_req_date, action_req_ts))
 
@@ -323,7 +331,7 @@ def get_timeline(client, days=7, past=0, include_all=False):
     dated_events = []
     for (ev, info), action_req_date, action_req_ts in enriched_results:
         ts = ev.get("timesort") or ev.get("timestart")
-        dt_str = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "-"
+        dt_str = _campus_time(ts).strftime("%Y-%m-%d %H:%M") if ts else "-"
         course_obj = ev.get("course", {})
 
         mod = ev.get("modulename", "").lower()
@@ -400,8 +408,9 @@ def get_timeline(client, days=7, past=0, include_all=False):
         "range": {
             "days_ahead": days,
             "days_past": past,
-            "from_date": datetime.fromtimestamp(past_limit).strftime("%Y-%m-%d %H:%M"),
-            "to_date": datetime.fromtimestamp(future_limit).strftime("%Y-%m-%d %H:%M"),
+            "from_date": _campus_time(past_limit).strftime("%Y-%m-%d %H:%M"),
+            "to_date": _campus_time(future_limit).strftime("%Y-%m-%d %H:%M"),
+            "timezone": "Asia/Jakarta (WIB, UTC+7)",
         },
         "dated_events": dated_events,
         "undated_events": undated_events,
