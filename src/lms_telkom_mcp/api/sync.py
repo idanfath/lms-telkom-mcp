@@ -37,7 +37,7 @@ async def private_response(request, call_next):
 
 @app.get("/", response_class=PlainTextResponse)
 def connected():
-    return "Signed in to LMS Telkom Sync. Return to the extension and click Connect."
+    return "Signed in to LMS Telkom Sync. Kembali ke ekstensi dan klik Hubungkan."
 
 
 class Device(BaseModel):

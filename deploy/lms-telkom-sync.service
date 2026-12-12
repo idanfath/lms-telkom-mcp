@@ -1,0 +1,16 @@
+[Unit]
+Description=LMS Telkom Sync (Cloudflare Access origin)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/lms-telkom-mcp
+EnvironmentFile=%h/.config/lms-telkom-mcp/access.env
+ExecStart=%h/.local/share/lms-telkom-mcp/.venv/bin/lms-telkom-sync
+NoNewPrivileges=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

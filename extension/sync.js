@@ -24,11 +24,17 @@ export async function api(path, body = {}) {
 }
 
 export async function browserStatus() {
-  const response = await fetch(LMS + "my/", {
+  const options = {
+    redirect: "manual",
     credentials: "include",
     cache: "no-store",
     signal: AbortSignal.timeout(15000),
-  });
+  };
+  let response = await fetch(LMS + "my/", options);
+  // Manual redirects hide Location. Confirm guest state at the LMS home page
+  // instead of following a redirect into an automatic Microsoft login.
+  if (response.type === "opaqueredirect") response = await fetch(LMS, options);
+  if (!response.url || response.type === "opaqueredirect") return "UNKNOWN";
   const url = new URL(response.url);
   if (url.origin !== new URL(LMS).origin) return "UNKNOWN";
   if (response.status === 401 || url.pathname.startsWith("/login/"))

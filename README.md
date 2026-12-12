@@ -64,7 +64,7 @@ server and disable older clients that could renew independently.
 - Startup never signs in. It checks the cached `MoodleSession` against the LMS dashboard.
   A valid session stays in memory and survives restarts through the private
   `~/.cache/lms-telkom-mcp/session` file. Tool discovery can run while the
-  startup check completes. There is no periodic polling or browser sync.
+  startup check completes. Only the optional Brave extension polls. The server never renews during a sync check.
 - On a missing or expired session, the server performs the Telkom OIDC
   exchange over HTTPS, validates the result, then replaces the cache
   atomically. Only the LMS and Microsoft login hosts are allowed during
@@ -82,6 +82,12 @@ server and disable older clients that could renew independently.
 - Optional `LMS_MOODLE_SESSION` pins the server to one explicitly supplied
   session. This disables automatic renewal and persistence to avoid switching
   accounts. Leave it unset for normal use.
+
+## Brave and Cloudflare Access
+
+The optional [deployment guide](deploy/README.md) covers the server, extension,
+pairing, and revocation. Use the server's stdio MCP executable when syncing
+across devices. A separate local MCP process has a separate cache and schedule.
 
 ## Using the tools
 

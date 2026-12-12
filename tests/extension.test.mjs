@@ -134,3 +134,23 @@ test("manifest matches the fixed extension origin and has no native host", async
   assert.ok(server.includes("chrome-extension://" + id));
   assert.ok(!manifest.permissions.includes("nativeMessaging"));
 });
+
+test("login redirects check guest state without initiating SSO", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.redirect, "manual");
+    calls.push(url);
+    if (url.endsWith("/my/")) return { type: "opaqueredirect" };
+    return {
+      url,
+      ok: true,
+      headers: new Headers({ "Content-Type": "text/html" }),
+      text: async () => '<body class="site notloggedin">',
+    };
+  });
+  assert.equal(await browserStatus(), "EXPIRED");
+  assert.deepEqual(calls, [
+    "https://lms.telkomuniversity.ac.id/my/",
+    "https://lms.telkomuniversity.ac.id/",
+  ]);
+});
