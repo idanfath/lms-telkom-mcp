@@ -39,6 +39,16 @@ class SessionManager:
         self.cache.write(token)
         return token
 
+    def validated_for_sync(self) -> str | None:
+        """Check the latest on-disk session. Never start an OIDC exchange."""
+        with self._lock, self.cache.lock():
+            require_unblocked()
+            saved = self.cache.read()
+            if not saved or not validate(saved):
+                return None
+            require_unblocked()
+            return saved
+
     def warm_up(self) -> None:
         """A process restart must never sign the browser out."""
         with self._lock:
