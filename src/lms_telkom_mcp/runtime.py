@@ -1,7 +1,9 @@
 """Run synchronous LMS operations off the event loop with bounded retries."""
 
+import json
 from collections.abc import Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
+from dataclasses import asdict
 from functools import partial
 from typing import Any
 
@@ -10,6 +12,7 @@ import requests
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from .auth.exam_mode import ExamBlocked
 from .auth.session import LoginRequired, SessionManager
 from .core import client
 from .core.output import track_writes
@@ -33,8 +36,7 @@ sessions = SessionManager()
 async def lifespan(server):
     # Tool discovery stays available even if a new login is required.
     async def warm_up():
-        with suppress(LoginRequired):
-            await anyio.to_thread.run_sync(sessions.get)
+        await anyio.to_thread.run_sync(sessions.warm_up)
 
     async with anyio.create_task_group() as tasks:
         tasks.start_soon(warm_up)
@@ -69,6 +71,11 @@ def _invoke(operation: Callable[..., Any], *args: Any, retry_safe: bool, **kwarg
                     raise LoginRequired from None
                 try:
                     token = sessions.get(expired=token)
+                except ExamBlocked as exc:
+                    detail = asdict(exc.block)
+                    if not retry_safe or wrote_files():
+                        detail["outcome"] = "Unknown. Check state before retrying."
+                    raise ToolError(json.dumps(detail)) from None
                 except LoginRequired:
                     if not retry_safe or wrote_files():
                         raise ToolError(
@@ -92,6 +99,8 @@ async def run(
         return await anyio.to_thread.run_sync(
             partial(_invoke, operation, *args, retry_safe=retry_safe, **kwargs)
         )
+    except ExamBlocked as exc:
+        raise ToolError(json.dumps(asdict(exc.block))) from None
     except LoginRequired:
         raise ToolError(SESSION_HELP) from None
     except AccessDenied:

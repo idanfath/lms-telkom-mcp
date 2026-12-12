@@ -50,7 +50,7 @@ def test_cached_startup_and_refresh(native):
     assert native.call_count == 1
 
 
-def test_expired_cache_at_startup(native):
+def test_expired_cache_on_first_tool_call(native):
     session.validate.side_effect = [False, True]
     assert runtime.sessions.get() == "renewed-session"
     assert native.call_count == 1
@@ -68,7 +68,6 @@ def test_other_process_renews_first(native):
 def test_missing_credentials_require_configuration(tmp_path, monkeypatch):
     monkeypatch.delenv("LMS_MOODLE_SESSION")
     monkeypatch.delenv("ESTSAUTHPERSISTENT", raising=False)
-    monkeypatch.setattr("lms_telkom_mcp.auth.oidc.CONFIG_PATH", tmp_path / "missing")
     with pytest.raises(LoginRequired):
         session.SessionManager(SessionCache(tmp_path / "blank")).get()
 

@@ -9,6 +9,7 @@ from filelock import Timeout
 from ..core.client import LMSClient
 from ..core.responses import AccessDenied, SessionExpired
 from .cache import SessionCache, valid_token
+from .exam_mode import require_unblocked
 from .oidc import LoginRequired, sign_in
 
 
@@ -31,11 +32,26 @@ class SessionManager:
         self._next_attempt = 0.0
 
     def _sign_in(self) -> str:
+        require_unblocked()
         token = sign_in()
         if not valid_token(token) or not validate(token):
             raise LoginRequired
         self.cache.write(token)
         return token
+
+    def warm_up(self) -> None:
+        """A process restart must never sign the browser out."""
+        with self._lock:
+            if self._token or os.getenv("LMS_MOODLE_SESSION") is not None:
+                return
+            try:
+                with self.cache.lock():
+                    saved = self.cache.read()
+                    if saved and validate(saved):
+                        self._token = saved
+            except (OSError, AccessDenied, ValueError):
+                # The next tool call can retry validation with normal error reporting.
+                return
 
     def get(self, expired: str | None = None) -> str:
         with self._lock:

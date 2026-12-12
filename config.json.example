@@ -1,0 +1,8 @@
+{
+  "estsauthpersistent": "",
+  "exam_mode": {
+    "enabled": true,
+    "timezone": "Asia/Jakarta",
+    "schedules": []
+  }
+}

@@ -9,7 +9,7 @@ extension.
 Install Python 3.11+ and uv. Run `uv sync --locked` from this repository.
 
 Provide the Microsoft SSO session for your own Telkom account using a private
-`~/.config/lms-telkom-mcp/config.json` file with a single string field named
+`~/.config/lms-telkom-mcp/config.json` file with a string field named
 `estsauthpersistent`. Set the directory mode to 0700 and file mode to 0600.
 Alternatively, inject `ESTSAUTHPERSISTENT` into the server environment through
 a secret manager. The environment value takes priority.
@@ -33,9 +33,35 @@ Configure a local stdio client using the absolute project path, for example
 
 An installed wheel provides the same `lms-telkom-mcp` executable.
 
+## Exam Mode
+
+Copy the `exam_mode` object from `config.json.example` into the private config,
+even when using an environment variable for Microsoft SSO. Replace the empty
+schedule list with actual exams. For example
+
+```json
+{
+  "exam_mode": {
+    "enabled": true,
+    "timezone": "Asia/Jakarta",
+    "schedules": [
+      {"name": "Example exam", "start": "2030-01-02 08:00", "end": "2030-01-02 10:00"}
+    ]
+  }
+}
+```
+
+Each exam blocks new sign-ins and synchronization from 15 minutes before
+the scheduled start through 15 minutes after the end (exclusive). Overlapping
+windows merge. Timestamps use the configured IANA timezone. An empty list
+protects no dates. Missing or malformed configuration blocks both operations.
+Changes are read on the next decision. Already valid LMS sessions remain usable.
+A login already underway cannot be undone. Keep your schedule current on the
+server and disable older clients that could renew independently.
+
 ## Sessions
 
-- Startup checks the cached `MoodleSession` against the LMS dashboard.
+- Startup never signs in. It checks the cached `MoodleSession` against the LMS dashboard.
   A valid session stays in memory and survives restarts through the private
   `~/.cache/lms-telkom-mcp/session` file. Tool discovery can run while the
   startup check completes. There is no periodic polling or browser sync.
