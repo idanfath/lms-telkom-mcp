@@ -15,7 +15,13 @@ const html = await readFile(
 async function popup(...replies) {
   const elements = {};
   for (const [, id, attrs] of html.matchAll(/id="([^"]+)"([^>]*)>/g)) {
-    elements[id] = { dataset: {}, hidden: attrs.includes("hidden") };
+    elements[id] = {
+      dataset: {},
+      removeAttribute(name) {
+        delete this[name];
+      },
+      hidden: attrs.includes("hidden"),
+    };
   }
   const calls = [];
   const runtime = {
@@ -36,10 +42,11 @@ async function popup(...replies) {
 
 test("only offer Cloudflare login on SIGN_IN and pair on explicit request", async () => {
   const ui = await popup(
-    { code: "SIGN_IN" },
+    { code: "SIGN_IN", origin: "https://sync.example.org" },
     { code: "PAIR_REQUIRED" },
     { code: "VALID" },
   );
+  assert.equal(ui.login.href, "https://sync.example.org/");
   assert.ok(!ui.login.hidden && ui.connect.hidden);
   assert.equal(ui.exam.textContent, "Belum diketahui");
   await ui.check.onclick();
@@ -79,4 +86,12 @@ test("LMS expiry and a failed recheck never prompt a Cloudflare login", async ()
   assert.equal(ui.server.textContent, "Belum diketahui");
   assert.equal(ui.exam.textContent, "Belum diketahui");
   assert.equal(ui.check.disabled, false);
+});
+
+test("before setup the popup offers settings without a login destination", async () => {
+  const ui = await popup({ code: "UNCONFIGURED" });
+  assert.equal(ui.login.href, undefined);
+  assert.ok(ui.login.hidden && ui.connect.hidden);
+  assert.equal(ui.exam.textContent, "Belum diketahui");
+  assert.equal(typeof ui.settings.onclick, "function");
 });

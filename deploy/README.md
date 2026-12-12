@@ -6,6 +6,10 @@ stdio. A separate laptop MCP would use its own exam schedule and cache.
 
 ## Server
 
+For Docker, follow steps 2 through 4, then use the Compose instructions below
+instead of the systemd service. Both installations use the same private paths.
+Run only one sync service. Replace all example hostnames and paths.
+
 1. Install the checkout in `~/.local/share/lms-telkom-mcp` and run
    `uv sync --locked --no-dev`. Use Python 3.11 or later.
 2. Set up the [private configuration](../README.md#exam-mode) on the server.
@@ -25,6 +29,11 @@ CF_ACCESS_TEAM=your-team
 CF_ACCESS_AUD=your-access-application-audience
 CF_ACCESS_EMAIL=you@example.org
 ```
+
+Optional settings in `access.env` are `LMS_SYNC_PORT` (default 8793) and
+`LMS_EXTENSION_ID` (only override for a custom Chromium extension build).
+The bundled public manifest key keeps the extension ID stable. Never put
+private keys or session values in the extension.
 
 5. Install the systemd user service and start it.
 
@@ -58,24 +67,68 @@ is `~/Downloads/lms-telkom`. Starting the process and discovering tools will
 never regenerate a session. A real tool call can trigger sign-in and displace
 an existing browser session outside protected windows.
 
+## Docker Compose on Linux
+
+Use the checkout root. Use your own UID and GID for the private bind mounts.
+Add `LMS_UID` and `LMS_GID` to the env file if they differ from 1000.
+Create the private config and Access file first. Keep the files outside the checkout.
+
+```sh
+install -d -m 700 ~/.cache/lms-telkom-mcp ~/Downloads/lms-telkom
+docker compose --env-file ~/.config/lms-telkom-mcp/access.env up -d --build
+```
+
+For a published image, set `LMS_IMAGE=ghcr.io/owner/repository:2.1.0`
+in that file using the actual repository name. Replace `--build` with
+`--no-build --pull always`. The service publishes only the loopback port.
+Point the tunnel at that port as in step 6. The container runs the API and
+each client starts a separate stdio process in it. Use this SSH client
+configuration, replacing the checkout path and SSH host.
+
+```json
+{
+  "mcpServers": {
+    "lms-telkom": {
+      "command": "ssh",
+      "args": ["-T", "your-ssh-host", "cd /absolute/path/to/lms-telkom-mcp && docker compose --env-file ~/.config/lms-telkom-mcp/access.env exec -T sync lms-telkom-mcp"]
+    }
+  }
+}
+```
+
+For a local client, run the same Compose command directly from the checkout.
+Use paths under `/home/lms/Downloads/lms-telkom` inside the container.
+Changing env settings requires recreating the container. Config file changes
+are picked up on the next decision.
+
 ## Brave
 
 1. Disable the legacy native-host extension. The new extension keeps its ID.
 2. Open `brave://extensions`, enable Developer mode and select **Load unpacked**.
-   Select the `extension` directory containing the manifest. If updating an
+   Select the `extension` directory or the extracted release ZIP containing the manifest. If updating an
    existing unpacked installation, reload the new directory.
-3. If the popup shows **Login Cloudflare**, complete the owner login and
+3. Open **Pengaturan server**. Enter your own HTTPS origin, e.g.
+   `https://sync.example.org`, without a path or custom port. Save and grant
+   access to that host. On upgrade from 2.0, save the original server first
+   to reuse the existing pairing. Until configured, sync is paused.
+4. If the popup shows **Login Cloudflare**, complete the owner login and
    reopen it. Click **Hubungkan** if prompted. The server pins the first public
    key registered by the authorized owner. A non-exportable private key
    stays in this Brave profile. Access sign-in may need repeating when the
    Access session expires.
-4. Open LMS. The extension checks on page load, on popup request and about
-   once per minute while a regular LMS tab is open. Browser alarm scheduling
+5. Open LMS. The extension checks on page load, on popup request and about
+   once per minute by default (adjustable from 1 to 60 minutes) while a regular LMS tab is open. Browser alarm scheduling
    can be delayed during sleep. It never transmits the browser's Moodle cookie.
    If the local session is invalid, the API validates the shared cache and
    returns a short-lived encrypted reply. The extension rechecks the local
    session and exam status before applying it, then verifies locally.
    It does not reload coursework tabs or report results back to the API.
+
+To switch servers, choose **Pengaturan server**, then **Putuskan koneksi**.
+This stops local sync and removes the old host permission. It leaves LMS and
+Cloudflare logins untouched and keeps the previous pairing for reconnection.
+Only enter a server you control. Each new host has its own device key.
+Sign in and pair on the new server as prompted.
 
 If both sessions are expired, polling leaves them alone. Outside exam time
 an ordinary MCP operation can renew the server session. If the popup says

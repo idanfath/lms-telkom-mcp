@@ -5,11 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from . import oidc
-
-BUFFER = timedelta(minutes=15)
 
 
 class Exam(BaseModel):
@@ -22,6 +20,7 @@ class Exam(BaseModel):
 class Schedule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: StrictBool
+    buffer_minutes: StrictInt = Field(default=15, ge=0, le=1440)
     timezone: str
     schedules: list[Exam]
 
@@ -45,6 +44,7 @@ def protection(now: datetime | None = None) -> Block | None:
         schedule = Schedule.model_validate(config["exam_mode"])
         zone = ZoneInfo(schedule.timezone)
         current = now.astimezone(zone) if now else datetime.now(zone)
+        buffer = timedelta(minutes=schedule.buffer_minutes)
         windows = []
         for exam in schedule.schedules:
             start, end = (
@@ -53,7 +53,7 @@ def protection(now: datetime | None = None) -> Block | None:
             )
             if end <= start:
                 raise ValueError("Invalid interval")
-            windows.append((start - BUFFER, end + BUFFER, exam.name))
+            windows.append((start - buffer, end + buffer, exam.name))
     except (KeyError, OSError, TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
         return Block("EXAM_CONFIG_INVALID", "Check exam_mode in the private config.")
 

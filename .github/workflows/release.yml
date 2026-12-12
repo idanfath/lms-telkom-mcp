@@ -1,0 +1,78 @@
+name: Test and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.5"
+          python-version: "3.13"
+      - run: |
+          uv sync --locked
+          uv run --locked ruff check
+          uv run --locked ruff format --check
+          uv run --locked pytest -q
+          node --test tests/*.mjs
+          uv run --locked python scripts/package_extension.py
+          uv build --no-sources
+          docker build -t lms-checked .
+          docker run --rm lms-checked python -c 'import lms_telkom_mcp.api.sync, lms_telkom_mcp.server'
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: docker save lms-checked | gzip > image.tar.gz
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: image.tar.gz
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      packages: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - run: |
+          mkdir python-dist
+          cp dist/*.whl dist/*.tar.gz python-dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: python-dist/
+          skip-existing: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}"
+          docker load -i image.tar.gz
+          docker tag lms-checked "$image"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

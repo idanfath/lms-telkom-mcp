@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -37,7 +38,7 @@ async def private_response(request, call_next):
 
 @app.get("/", response_class=PlainTextResponse)
 def connected():
-    return "Signed in to LMS Telkom Sync. Kembali ke ekstensi dan klik Hubungkan."
+    return "Signed in to LMS Telkom Sync. Buka kembali ekstensi."
 
 
 class Device(BaseModel):
@@ -120,4 +121,10 @@ def sync(device: Sync):
 
 
 def main():
-    uvicorn.run(app, host="127.0.0.1", port=8793, access_log=False, proxy_headers=False)
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=int(os.getenv("LMS_SYNC_PORT", "8793")),
+        access_log=False,
+        proxy_headers=False,
+    )

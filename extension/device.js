@@ -6,14 +6,14 @@ function request(op) {
   });
 }
 
-export async function device(create = false) {
+export async function device(slot, create = false) {
   const open = indexedDB.open("lms-sync", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("identity");
   const db = await request(open);
   try {
     const store = (mode) =>
       db.transaction("identity", mode).objectStore("identity");
-    let keys = await request(store("readonly").get("pair"));
+    let keys = await request(store("readonly").get(slot));
     if (!keys && create) {
       keys = await crypto.subtle.generateKey(
         {
@@ -25,7 +25,7 @@ export async function device(create = false) {
         false,
         ["encrypt", "decrypt"],
       );
-      await request(store("readwrite").add(keys, "pair"));
+      await request(store("readwrite").add(keys, slot));
     }
     if (!keys) return null;
     const der = await crypto.subtle.exportKey("spki", keys.publicKey);

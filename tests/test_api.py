@@ -140,3 +140,12 @@ def test_exam_starts_while_validating(api, data, monkeypatch):
     assert api.post("/v1/pair", json=data).json() == result
     oidc.CONFIG_PATH.write_text("bad")
     assert api.post("/v1/status").json()["code"] == "EXAM_CONFIG_INVALID"
+
+
+def test_custom_extension_origin(api, monkeypatch):
+    monkeypatch.setenv("LMS_EXTENSION_ID", "a" * 32)
+    assert api.post("/v1/status").status_code == 403
+    headers = {"Origin": "chrome-extension://" + "a" * 32}
+    assert api.post("/v1/status", headers=headers).status_code == 200
+    monkeypatch.setenv("LMS_EXTENSION_ID", "*")
+    assert api.post("/v1/status", headers=headers).status_code == 503

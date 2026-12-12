@@ -86,3 +86,21 @@ def test_startup_never_regenerates(login, saved):
     manager.warm_up()
     login.assert_not_called()
     assert manager.get() == ("valid" if saved == "valid" else "fresh")
+
+
+@pytest.mark.parametrize(
+    "minutes, code",
+    [
+        (5, None),
+        (10, "EXAM_MODE_ACTIVE"),
+        (-1, "EXAM_CONFIG_INVALID"),
+        (True, "EXAM_CONFIG_INVALID"),
+    ],
+)
+def test_configured_buffer(minutes, code):
+    config(("2026-12-15 08:00", "2026-12-15 10:00"))
+    data = json.loads(oidc.CONFIG_PATH.read_text())
+    data["exam_mode"]["buffer_minutes"] = minutes
+    oidc.CONFIG_PATH.write_text(json.dumps(data))
+    block = protection(datetime.fromisoformat("2026-12-15T07:50+07:00"))
+    assert (block.code if block else None) == code

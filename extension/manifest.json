@@ -1,16 +1,16 @@
 {
   "manifest_version": 3,
   "name": "LMS Telkom Session Sync",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Check LMS Telkom session status and restore expired sessions from a paired server.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu3GMPfRmQA7hiCsGqIPLiev26s2+mpaO+upgonAa3YNMXy5W6GHVutoNhSwwPJUwoFHRHCzhNOM/J7NlmaPx9otlTBM1psEwgGgJuVjt8T9gOqlder8jooZlKJNsO7Uy+zwPrqzsYAvs2xh56yxX9eg5/ixj7RSBlUOP/5N4xXyFicjOqT2eGFoHscG29ObrqQWbNtzYVX2AOHbBSQbXr35IeAn7vAyGWFFvAyXaQyzR9+oGJSxhF39z8rtFxyBCU/rZ9xuTI2MyhZSpvJGoNw3iiAecX3t8pgDCCPFoHST4oh+700YxDvaDCki3U8s+/FpCEMbiYOeT1HN3xifmBQIDAQAB",
   "permissions": [
     "cookies",
-    "alarms"
+    "alarms",
+    "storage"
   ],
   "host_permissions": [
-    "https://lms.telkomuniversity.ac.id/*",
-    "https://sync.example.org/*"
+    "https://lms.telkomuniversity.ac.id/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -30,5 +30,9 @@
     "32": "icons/32.png",
     "48": "icons/48.png",
     "128": "icons/128.png"
-  }
+  },
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "options_page": "options.html"
 }

@@ -1,4 +1,9 @@
 const messages = {
+  UNCONFIGURED: [
+    "neutral",
+    "Atur server",
+    "Masukkan alamat server dan izinkan akses di pengaturan.",
+  ],
   SIGN_IN: [
     "warn",
     "Perlu login",
@@ -19,11 +24,7 @@ const messages = {
     "Menunggu LMS",
     "Buka tab LMS untuk memulai pengecekan otomatis.",
   ],
-  VALID: [
-    "good",
-    "Sesi aktif",
-    "Sesi dicek otomatis tiap menit selama tab LMS terbuka.",
-  ],
+  VALID: ["good", "Sesi aktif", "Sesi dicek otomatis selama tab LMS terbuka."],
   RESTORED: [
     "good",
     "Sesi dipulihkan",
@@ -87,12 +88,13 @@ const login = document.querySelector("#login");
 const server = document.querySelector("#server");
 const exam = document.querySelector("#exam");
 
-function render({ code, until, checked }) {
+function render({ code, until, checked, origin, minutes }) {
   if (!Object.hasOwn(messages, code)) code = "UNAVAILABLE";
   const [tone, label, detail] = messages[code];
   const end = Date.parse(until);
   const inExam = code === "EXAM_MODE_ACTIVE";
-  const signedOut = code === "SIGN_IN";
+  const setup = code === "UNCONFIGURED";
+  const signedOut = code === "SIGN_IN" && Boolean(origin);
   const unavailable = code === "UNAVAILABLE";
 
   document.querySelector("#summary").dataset.tone = tone;
@@ -103,21 +105,29 @@ function render({ code, until, checked }) {
       : detail;
   document.querySelector("#time").textContent = clock.format(checked) + " WIB";
 
-  if (unavailable) server.textContent = "Belum diketahui";
+  if (code === "VALID" && minutes)
+    document.querySelector("#detail").textContent =
+      `Sesi dicek otomatis tiap ${minutes} menit selama tab LMS terbuka.`;
+  if (setup) server.textContent = "Belum diatur";
+  else if (unavailable) server.textContent = "Belum diketahui";
   else if (signedOut) server.textContent = "Perlu login";
   else if (code === "PAIR_REQUIRED") server.textContent = "Siap dipasangkan";
   else if (code === "DEVICE_MISMATCH") server.textContent = "Profil berbeda";
   else server.textContent = "Terhubung";
   server.dataset.tone =
-    unavailable || signedOut || code === "DEVICE_MISMATCH" ? "warn" : "good";
+    setup || unavailable || signedOut || code === "DEVICE_MISMATCH"
+      ? "warn"
+      : "good";
 
-  if (unavailable || signedOut) exam.textContent = "Belum diketahui";
+  if (setup || unavailable || signedOut) exam.textContent = "Belum diketahui";
   else if (code === "EXAM_CONFIG_INVALID")
     exam.textContent = "Jadwal tidak valid";
   else exam.textContent = inExam ? "Aktif" : "Nonaktif";
   exam.dataset.tone = code === "EXAM_CONFIG_INVALID" ? "warn" : "";
 
   login.hidden = !signedOut;
+  if (signedOut) login.href = origin + "/";
+  else login.removeAttribute("href");
   connect.hidden = code !== "PAIR_REQUIRED";
 }
 
@@ -137,6 +147,8 @@ async function refresh(mode) {
   }
 }
 
+document.querySelector("#settings").onclick = () =>
+  chrome.runtime.openOptionsPage();
 check.onclick = () => refresh("check");
 connect.onclick = () => refresh("connect");
 refresh("check");

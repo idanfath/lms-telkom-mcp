@@ -1,3 +1,4 @@
+import { exclusive, requireCurrent, settings } from "./settings.js";
 import { device } from "./device.js";
 import { api, browserStatus, check, LMS } from "./sync.js";
 
@@ -28,34 +29,65 @@ async function apply(value) {
   if (!saved) throw new Error("Cookie update failed");
 }
 
-function run(connect = false) {
-  if (running) return connect ? running.then(() => run(true)) : running;
-  running = check(
-    { api, device, browserStatus, apply, active, revision: () => changes },
+async function inspect(sync, connect) {
+  const result = await check(
+    {
+      api: async (path, body) => {
+        await requireCurrent(sync);
+        return api(sync.origin, path, body);
+      },
+      device: (create) => device(sync.key, create),
+      browserStatus,
+      apply: (value) =>
+        exclusive(async () => {
+          await requireCurrent(sync);
+          await apply(value);
+        }),
+      active,
+      revision: () => changes,
+    },
     connect,
-  )
-    .catch(() => ({ code: "UNAVAILABLE" }))
-    .then(async ({ code, until }) => {
-      const state = { code, until: until || null, checked: Date.now() };
-      return state;
-    })
-    .finally(() => {
+  );
+  await requireCurrent(sync);
+  return { ...result, origin: sync.origin, minutes: sync.minutes };
+}
+
+async function run(connect = false) {
+  try {
+    const sync = await settings();
+    if (!sync) return { code: "UNCONFIGURED" };
+    if (running) {
+      if (!connect && running.id === sync.id) return await running.promise;
+      await running.promise.catch(() => {});
+      await requireCurrent(sync);
+      return run(connect);
+    }
+    const promise = inspect(sync, connect).finally(() => {
       running = null;
     });
-  return running;
+    running = { id: sync.id, promise };
+    return await promise;
+  } catch {
+    return { code: "UNAVAILABLE" };
+  }
 }
 
 async function schedule(checkNow = false) {
-  if (!(await active())) {
+  const sync = await settings();
+  if (!sync || !(await active())) {
     await chrome.alarms.clear(alarm);
     return;
   }
-  if (!(await chrome.alarms.get(alarm))) {
-    await chrome.alarms.create(alarm, { periodInMinutes: 1 });
+  if ((await chrome.alarms.get(alarm))?.periodInMinutes !== sync.minutes) {
+    await chrome.alarms.create(alarm, { periodInMinutes: sync.minutes });
   }
   if (checkNow) await run();
 }
 
+chrome.storage.onChanged.addListener((updates, area) => {
+  if (area === "local" && updates.sync) schedule(true);
+});
+chrome.permissions.onRemoved.addListener(() => schedule());
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.alarms.clear("sync"); // Previous native-host extension.
   await schedule(true);
@@ -71,6 +103,8 @@ chrome.alarms.onAlarm.addListener((event) => {
 });
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (sender.url !== chrome.runtime.getURL("popup.html")) return;
-  run(msg === "connect").then(respond);
+  run(msg === "connect").then(({ code, until, origin, minutes }) =>
+    respond({ code, until, origin, minutes, checked: Date.now() }),
+  );
   return true;
 });

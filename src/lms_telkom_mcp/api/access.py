@@ -43,5 +43,11 @@ def require_owner(cf_access_jwt_assertion: str | None = Header(None)) -> None:
 
 
 def require_extension(origin: str | None = Header(None)) -> None:
-    if origin != EXTENSION_ORIGIN:
+    expected = EXTENSION_ORIGIN
+    if "LMS_EXTENSION_ID" in os.environ:
+        extension_id = os.environ["LMS_EXTENSION_ID"]
+        if not re.fullmatch("[a-p]{32}", extension_id):
+            raise HTTPException(503, "Invalid extension ID")
+        expected = f"chrome-extension://{extension_id}"
+    if origin != expected:
         raise HTTPException(403, "Use the paired extension")

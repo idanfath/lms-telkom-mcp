@@ -1,10 +1,10 @@
 import { openReply } from "./device.js";
 
-export const LMS = "https://lms.telkomuniversity.ac.id/";
-export const SYNC = "https://sync.example.org/";
+import { LMS } from "./settings.js";
+export { LMS };
 
-export async function api(path, body = {}) {
-  const response = await fetch(SYNC + "v1/" + path, {
+export async function api(origin, path, body = {}) {
+  const response = await fetch(origin + "/v1/" + path, {
     method: "POST",
     credentials: "include",
     redirect: "manual",

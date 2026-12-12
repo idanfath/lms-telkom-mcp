@@ -1,0 +1,22 @@
+services:
+  sync:
+    image: ${LMS_IMAGE:-lms-telkom-mcp:local}
+    build: .
+    user: "${LMS_UID:-1000}:${LMS_GID:-1000}"
+    command: ["uvicorn", "lms_telkom_mcp.api.sync:app", "--host", "0.0.0.0", "--port", "8793", "--no-access-log", "--no-proxy-headers"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    ports:
+      - "127.0.0.1:${LMS_SYNC_PORT:-8793}:8793"
+    environment:
+      CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:?Missing Access team}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:?Missing Access audience}
+      CF_ACCESS_EMAIL: ${CF_ACCESS_EMAIL:?Missing owner email}
+      LMS_EXTENSION_ID: ${LMS_EXTENSION_ID:-cfiheongejgkbkjopohjgfionhpbgepb}
+    volumes:
+      - ${HOME}/.config/lms-telkom-mcp:/home/lms/.config/lms-telkom-mcp
+      - ${HOME}/.cache/lms-telkom-mcp:/home/lms/.cache/lms-telkom-mcp
+      - ${HOME}/Downloads/lms-telkom:/home/lms/Downloads/lms-telkom

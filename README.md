@@ -4,6 +4,16 @@ Standalone stdio server for one LMS Telkom account. All 17 FastMCP tools run
 from this package. The server needs no other checkout, agent skill or browser
 extension.
 
+## Choose a setup
+
+**Recommended for browser users:** [self-host MCP and Browser Sync](deploy/README.md)
+with Docker Compose or native systemd. The same server handles MCP requests and
+shares its session with one paired browser profile.
+
+**Standalone MCP** works without a tunnel or extension. Renewing a session can
+log you out of LMS in your browser. Sync can restore access but cannot recover
+unsaved answers. Configure Exam Mode before exams in either setup.
+
 ## Setup
 
 Install Python 3.11+ and uv. Run `uv sync --locked` from this repository.
@@ -32,6 +42,9 @@ Configure a local stdio client using the absolute project path, for example
 ```
 
 An installed wheel provides the same `lms-telkom-mcp` executable.
+Once the corresponding version is published to PyPI, you can skip the checkout
+and use `"command": "uvx", "args": ["lms-telkom-mcp@2.1.0"]` in your client.
+You still need the private configuration on the machine running uvx.
 
 ## Exam Mode
 
@@ -51,9 +64,9 @@ schedule list with actual exams. For example
 }
 ```
 
-Each exam blocks new sign-ins and synchronization from 15 minutes before
+By default each exam blocks new sign-ins and synchronization from 15 minutes before
 the scheduled start through 15 minutes after the end (exclusive). Overlapping
-windows merge. Timestamps use the configured IANA timezone. An empty list
+windows merge. Set `exam_mode.buffer_minutes` to an integer from 0 to 1440 to change both margins. Timestamps use the configured IANA timezone. An empty list
 protects no dates. Missing or malformed configuration blocks both operations.
 Changes are read on the next decision. Already valid LMS sessions remain usable.
 A login already underway cannot be undone. Keep your schedule current on the
@@ -141,6 +154,7 @@ lms_list_notifications        {"unread_only":true,"limit":5}
 
 ```sh
 uv run pytest -q
+node --test tests/*.mjs
 uv run ruff check
 uv run ruff format --check
 npx --yes @modelcontextprotocol/inspector --cli .venv/bin/python -m lms_telkom_mcp --method tools/list
@@ -148,4 +162,4 @@ npx --yes @modelcontextprotocol/inspector --cli .venv/bin/python -m lms_telkom_m
 
 The tests use synthetic sessions and mocked LMS responses. They include
 stdio discovery, the service parsers, concurrent renewal, tool routing and
-file handling. Run `uv build --wheel` to package the server.
+file handling. See [building and releasing](deploy/releases.md) for local packages and tag-based releases.

@@ -191,3 +191,15 @@ button:disabled {
     transform: rotate(360deg);
   }
 }
+
+#settings {
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  margin: 0 auto 12px;
+  font-size: 13px;
+}
+#settings:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}

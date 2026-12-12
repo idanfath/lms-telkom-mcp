@@ -2,6 +2,7 @@
   "estsauthpersistent": "",
   "exam_mode": {
     "enabled": true,
+    "buffer_minutes": 15,
     "timezone": "Asia/Jakarta",
     "schedules": []
   }
