@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import os
+import re
 import shlex
 import socket
 import stat
@@ -71,7 +72,9 @@ def test_roundtrip_and_submit(links, tmp_path):
         download = links.download_link(str(path))
         assert download["filename"] == filename
         assert download["size"] == len(payload)
-        assert shlex.split(download["curl"])[-3:] == ["--output", "./" + filename, download["url"]]
+        *_, output, target, url = shlex.split(download["curl"])
+        assert (output, url) == ("--output", download["url"])
+        assert re.fullmatch(r"\./lms-[0-9a-f]{8}/" + re.escape(filename), target)
         head = client.head(download["url"])
         assert head.status_code == 200 and head.content == b""
         result = client.get(download["url"])

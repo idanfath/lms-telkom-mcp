@@ -68,6 +68,17 @@ def test_http_serves_several_clients_on_loopback():
             except OSError:
                 time.sleep(0.1)
         assert asyncio.run(check()) == [17, 17]
+        # A gateway may send a session ID from before a restart.
+        stale = httpx.post(
+            f"http://127.0.0.1:{port}/mcp",
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Mcp-Session-Id": "0" * 32,
+                "Mcp-Protocol-Version": "2025-06-18",
+            },
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+        assert stale.status_code == 200 and "lms_list_courses" in stale.text
         # A web page that resolves its own hostname to loopback must be refused.
         rebound = httpx.post(
             f"http://127.0.0.1:{port}/mcp", headers={"Host": "evil.example.com"}, json={}

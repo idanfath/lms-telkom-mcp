@@ -200,7 +200,9 @@ class Transfers:
                 "Choose an existing regular file inside LMS_FILES_DIR without hidden components or symlinks."
             ) from None
         _, url, expires_at = self._issue(path)
-        curl = f"curl --fail --globoff --output {shlex.quote('./' + path.name)} {shlex.quote(url)}"
+        # LMS users choose the filename, so a new folder keeps it from replacing a client's file.
+        target = shlex.quote(f"./lms-{secrets.token_hex(4)}/{path.name}")
+        curl = f"curl --fail --globoff --create-dirs --output {target} {shlex.quote(url)}"
         return {
             "url": url,
             "filename": path.name,

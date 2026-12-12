@@ -12,6 +12,8 @@ def main() -> None:
         "--files-port", type=int, default=8769, help="file transfer port (default: 8769)"
     )
     args = parser.parse_args()
+    # Gateways keep reusing a session ID after a restart, so do not depend on one.
+    mcp.settings.stateless_http = True
     public_url = os.getenv("LMS_PUBLIC_URL")
     if args.http and public_url is not None:
         from .transfers import Transfers, serve_http
