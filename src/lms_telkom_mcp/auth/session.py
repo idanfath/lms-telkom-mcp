@@ -30,6 +30,7 @@ class SessionManager:
         self._token: str | None = None
         self._rejected: str | None = None
         self._next_attempt = 0.0
+        self._warmed = False
 
     def _sign_in(self) -> str:
         require_unblocked()
@@ -52,8 +53,10 @@ class SessionManager:
     def warm_up(self) -> None:
         """A process restart must never sign the browser out."""
         with self._lock:
-            if self._token or os.getenv("LMS_MOODLE_SESSION") is not None:
+            # Over HTTP this runs for every client, so only the first one checks LMS.
+            if self._warmed or self._token or os.getenv("LMS_MOODLE_SESSION") is not None:
                 return
+            self._warmed = True
             try:
                 with self.cache.lock():
                     saved = self.cache.read()

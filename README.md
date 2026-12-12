@@ -31,6 +31,9 @@ This is a personal project, not an official Telkom University product.
 | Browser login | Can be logged out when the server signs in | Restored by the extension |
 | Guide | [Quick start](#quick-start) | [Deployment guide](deploy/README.md) |
 
+To share one server between several MCP clients or a gateway such as LiteLLM,
+[run it over HTTP](deploy/README.md#http-for-mcp-gateways).
+
 Whichever you pick, set up [Exam Mode](#exam-mode) before exam week. A login
 from the server can kick your browser out of LMS, and sync cannot bring back
 unsaved answers.

@@ -1,0 +1,15 @@
+[Unit]
+Description=LMS Telkom MCP (streamable HTTP 127.0.0.1:8768)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/lms-telkom-mcp
+ExecStart=%h/.local/share/lms-telkom-mcp/.venv/bin/lms-telkom-mcp --http
+NoNewPrivileges=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

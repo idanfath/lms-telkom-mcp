@@ -67,6 +67,49 @@ is `~/Downloads/lms-telkom`. Starting the process and discovering tools will
 never regenerate a session. A real tool call can trigger sign-in and displace
 an existing browser session outside protected windows.
 
+## HTTP for MCP gateways
+
+MCP clients start the server over stdio by default. A gateway such as LiteLLM
+can connect over HTTP instead. Install the second service after the steps above:
+
+```sh
+install -m 644 deploy/lms-telkom-mcp.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now lms-telkom-mcp
+```
+
+It runs `lms-telkom-mcp --http` on `http://127.0.0.1:8768/mcp` and shares the
+session, config and exam schedule with the sync service. Add `--port` to the
+service file to use another port.
+
+> [!WARNING]
+> This endpoint has no login. Any program on the machine can use it to read
+> and submit coursework. It only listens on loopback, so do not point a tunnel
+> or reverse proxy straight at it. Let the gateway handle access.
+
+For LiteLLM running on the host network, add this to `config.yaml` and restart it:
+
+```yaml
+mcp_servers:
+  lms_telkom:
+    url: "http://127.0.0.1:8768/mcp"
+    transport: "http"
+    description: "Telkom University LMS: courses, deadlines, files, assignments, quiz reviews"
+```
+
+Set `allowed_tools` on that entry to hide tools that submit or change work.
+
+## Updating
+
+```sh
+cd ~/.local/share/lms-telkom-mcp
+git pull --ff-only
+uv sync --locked --no-dev
+systemctl --user restart lms-telkom-sync lms-telkom-mcp
+```
+
+Leave out `lms-telkom-mcp` if you did not install the HTTP service.
+
 ## Docker Compose on Linux
 
 Use the checkout root. Use your own UID and GID for the private bind mounts.

@@ -1,11 +1,16 @@
 import asyncio
+import socket
+import subprocess
 import sys
+import time
 from unittest.mock import Mock
 
+import httpx
 import pytest
 import requests
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp.exceptions import ToolError
 
 from lms_telkom_mcp.server import mcp
@@ -31,6 +36,46 @@ def test_stdio_discovery_without_token():
             assert "LMS_MOODLE_SESSION" in result.content[0].text
 
     asyncio.run(check())
+
+
+def test_http_serves_several_clients_on_loopback():
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    server = subprocess.Popen(
+        [sys.executable, "-m", "lms_telkom_mcp", "--http", "--port", str(port)],
+        env={"LMS_MOODLE_SESSION": ""},
+        stderr=subprocess.DEVNULL,
+    )
+
+    async def discover():
+        url = f"http://127.0.0.1:{port}/mcp"
+        async with (
+            streamable_http_client(url) as (read, write, *_),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            return len((await session.list_tools()).tools)
+
+    async def check():
+        return await asyncio.gather(discover(), discover())
+
+    try:
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        assert asyncio.run(check()) == [17, 17]
+        # A web page that resolves its own hostname to loopback must be refused.
+        rebound = httpx.post(
+            f"http://127.0.0.1:{port}/mcp", headers={"Host": "evil.example.com"}, json={}
+        )
+        assert rebound.status_code == 421
+    finally:
+        server.terminate()
+        server.wait(10)
 
 
 def test_no_implicit_login(monkeypatch):

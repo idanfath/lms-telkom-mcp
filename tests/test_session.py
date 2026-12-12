@@ -242,3 +242,11 @@ def test_read_renews_after_html_login_and_rebuilds_client(monkeypatch, native):
     assert call("get_assignment", cmid=3)["title"] == "Expected assignment"
     assert seen == ["MoodleSession=first-session", "MoodleSession=renewed-session"]
     assert native.call_count == 1
+
+
+def test_warm_up_checks_lms_once_per_process(native):
+    session.validate.return_value = False
+    runtime.sessions.warm_up()
+    runtime.sessions.warm_up()
+    session.validate.assert_called_once()
+    native.assert_not_called()
