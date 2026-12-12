@@ -1,6 +1,7 @@
 """Validate tool paths and filenames supplied by Moodle before writing files."""
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
@@ -9,6 +10,22 @@ from mcp.server.fastmcp.exceptions import ToolError
 from .core import client
 from .runtime import Result
 from .services import assign
+
+# Set by the HTTP server when file links are enabled.
+make_links: Callable[[list[str]], list[Result]] | None = None
+make_folder: Callable[[], Path] | None = None
+
+
+def with_links(result: Result) -> Result:
+    if make_links and result.get("downloaded"):
+        result["links"] = make_links(result["downloaded"])
+    return result
+
+
+def download_dir(name: str, saving: bool) -> Path:
+    """Give each linked download its own expiring folder unless the caller chose one."""
+    path = local_path(name)
+    return make_folder() if make_folder and saving and path == local_path(".") else path
 
 
 def local_path(name: str) -> Path:

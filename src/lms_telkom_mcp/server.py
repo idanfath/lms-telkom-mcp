@@ -8,11 +8,13 @@ from pydantic import Field, NonNegativeInt, PositiveInt, StringConstraints
 
 from .files import (
     download_assignment,
+    download_dir,
     local_path,
     quiz_cache,
     refuse_sharepoint,
     uploads,
     validate_selection,
+    with_links,
 )
 from .runtime import CHANGE, READ, SAVE, Result, lifespan, run
 from .services import assign, course, courses, notifications, quiz, timeline
@@ -65,20 +67,23 @@ async def lms_download_course_files(
 ) -> Result:
     """List files by course or section. Supply filenames/activity names or download_all to save.
     SharePoint links are list-only. For mixed courses select individual LMS files by name.
+    Files are saved on the MCP server. If the result has links, run each curl command to get
+    the file into your own workspace. Links work once and expire after 10 minutes.
     """
     if course_id is None and not section_id:
         raise ToolError("Provide course_id or a positive section_id.")
     validate_selection(files, download_all)
-    return await run(
+    result = await run(
         course.download_course_files,
         course_id,
         section_filter=section_id,
         files=files,
         download_all=download_all,
-        out_dir=local_path(out_dir),
+        out_dir=download_dir(out_dir, bool(files or download_all)),
         sharepoint_opener=refuse_sharepoint,
         retry_safe=True,
     )
+    return with_links(result)
 
 
 @mcp.tool(annotations=READ)
@@ -109,16 +114,28 @@ async def lms_download_assignment_files(
 ) -> Result:
     """List teacher task files or your submission files. Select files by name or download_all
     to save them. Existing files with matching names will be overwritten.
+    Files are saved on the MCP server. If the result has links, run each curl command to get
+    the file into your own workspace. Links work once and expire after 10 minutes.
     """
     validate_selection(files, download_all)
-    return await run(
-        download_assignment, cmid, source, files, download_all, local_path(out_dir), retry_safe=True
+    result = await run(
+        download_assignment,
+        cmid,
+        source,
+        files,
+        download_all,
+        download_dir(out_dir, bool(files or download_all)),
+        retry_safe=True,
     )
+    return with_links(result)
 
 
 @mcp.tool(annotations=CHANGE)
 async def lms_submit_assignment(cmid: Cmid, file_paths: Names) -> Result:
-    """Upload local files and submit the assignment, including Moodle's final confirmation."""
+    """Upload local files and submit the assignment, including Moodle's final confirmation.
+    Paths are on the MCP server. If a file is in your workspace instead, send it with
+    lms_create_upload_link first, if that tool is available, and use the path it returns.
+    """
     return await run(assign.submit_assignment, cmid, uploads(file_paths))
 
 
@@ -130,7 +147,8 @@ async def lms_edit_assignment(
     rename_map: dict[Text, Text] | None = None,
 ) -> Result:
     """Edit and save a submission. Delete remote names, rename old to new names,
-    then upload local add_files. This may finalize the submission.
+    then upload local add_files. This may finalize the submission. Paths are on the MCP server.
+    Send workspace files with lms_create_upload_link first, if that tool is available.
     """
     if not (delete_files or add_files or rename_map):
         raise ToolError("Provide delete_files, add_files or rename_map.")

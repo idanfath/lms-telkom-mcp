@@ -1,8 +1,8 @@
 # Server and Brave setup
 
 The MCP process and the sync API must run as the same user **on the same
-machine**. Only the sync API is reachable via Cloudflare. The MCP server uses
-stdio. A separate laptop MCP would use its own exam schedule and cache.
+machine**. Cloudflare Access protects the sync API. MCP clients use stdio by
+default. A separate laptop MCP would use its own exam schedule and cache.
 
 ## Server
 
@@ -98,6 +98,25 @@ mcp_servers:
 ```
 
 Set `allowed_tools` on that entry to hide tools that submit or change work.
+
+### File transfer links
+
+Set `LMS_PUBLIC_URL=https://files.example.org` in the HTTP service environment
+and restart it to enable the curl upload and download tools. The file server
+listens at `127.0.0.1:8769`. Use `--files-port` to change that port.
+
+Point the public tunnel only at port 8769 (or your chosen file port). Never
+point it at the MCP port, 8768. The public URL must use HTTPS. HTTP is allowed
+for loopback URLs during local testing. Anyone with a link can use it within
+10 minutes, so keep transfer URLs out of tunnel access logs.
+
+Upload links accept up to 30 MiB and return a path under `LMS_FILES_DIR`.
+Confirm the filename and size with the user before passing the path to an
+assignment tool.
+
+Downloads and uploads get their own folders under `downloads/` and `uploads/`.
+Folders older than 7 days are deleted when the service starts and on each new
+transfer. Files saved to a chosen `out_dir` are kept.
 
 ## Updating
 

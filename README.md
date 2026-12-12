@@ -115,6 +115,12 @@ pairing, and how to revoke a device.
 | `lms_review_quiz` | Review a finished attempt, if the lecturer allows it |
 | **Notifications** | |
 | `lms_list_notifications`, `lms_get_notification` | Search and read the latest notifications |
+| **File transfers** | |
+| `lms_create_upload_link` | Upload a file to the server with curl for later submission |
+
+File transfers work in HTTP mode when `LMS_PUBLIC_URL` is set.
+The two download tools then also return a one-use curl link for each saved file.
+Links expire after 10 minutes and uploads are limited to 30 MiB.
 
 <details>
 <summary>IDs and example arguments</summary>
