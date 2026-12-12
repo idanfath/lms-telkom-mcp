@@ -1,0 +1,193 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fff, #19212e);
+  --ink: light-dark(#18273b, #f5f7fc);
+  --muted: light-dark(#526079, #b8c4d6);
+  --line: light-dark(#dfe5ed, #394557);
+  --accent: light-dark(#c61435, #ff677e);
+  --good: light-dark(#087457, #64dfbb);
+  --warn: light-dark(#995410, #ffbf70);
+}
+
+body {
+  display: flow-root;
+  margin: 0;
+  width: 364px;
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    14px/1.45 "Ubuntu Sans",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+}
+
+header,
+h1,
+button,
+a,
+dl div,
+dt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+header,
+dl div {
+  justify-content: space-between;
+}
+
+header {
+  padding: 16px 20px 0;
+}
+
+h1,
+h2,
+p,
+dl,
+dd {
+  margin: 0;
+}
+
+h1 {
+  font-size: 17px;
+  letter-spacing: -0.4px;
+}
+
+svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.brand {
+  width: 27px;
+  height: 27px;
+  color: var(--accent);
+  stroke: none;
+}
+
+#summary {
+  display: grid;
+  align-content: center;
+  min-height: 100px;
+  padding: 18px 139px 18px 20px;
+  background: url("campus.svg") right bottom / 138px auto no-repeat;
+  border-bottom: 1px solid var(--line);
+}
+
+h2 {
+  font-size: 25px;
+  line-height: 1.1;
+  letter-spacing: -0.8px;
+  text-wrap: balance;
+}
+
+#detail {
+  margin-top: 8px;
+  color: var(--muted);
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+
+dl {
+  padding: 12px 20px 14px;
+}
+
+dl div {
+  min-height: 33px;
+}
+
+dt,
+[data-tone="neutral"] h2 {
+  color: var(--muted);
+}
+
+dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-tone="good"] h2,
+dd[data-tone="good"] {
+  color: var(--good);
+}
+
+[data-tone="warn"] h2,
+dd[data-tone="warn"] {
+  color: var(--warn);
+}
+
+[data-tone="error"] h2 {
+  color: var(--accent);
+}
+
+button,
+a {
+  justify-content: center;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+[hidden] {
+  display: none;
+}
+
+#check {
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  gap: 6px;
+}
+
+#check:hover:enabled {
+  background: var(--line);
+}
+
+#login,
+#connect {
+  border: 0;
+  border-radius: 10px;
+  width: calc(100% - 40px);
+  min-height: 40px;
+  margin: 0 20px 18px;
+  background: #c61435;
+  color: white;
+}
+
+#login:hover,
+#connect:hover:enabled {
+  background: #a60e2b;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+button:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #check:disabled svg {
+    animation: spin 1s linear infinite;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

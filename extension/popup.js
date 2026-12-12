@@ -1,61 +1,142 @@
 const messages = {
   SIGN_IN: [
-    "Login Cloudflare diperlukan",
-    "Login, lalu kembali ke sini untuk menghubungkan Brave.",
+    "warn",
+    "Perlu login",
+    "Login ke Cloudflare, lalu buka lagi popup ini.",
   ],
   PAIR_REQUIRED: [
-    "Perangkat belum terhubung",
-    "Hubungkan profil Brave ini ke server.",
+    "neutral",
+    "Hubungkan Brave",
+    "Pasangkan profil ini dengan server untuk sinkronisasi sesi.",
   ],
   DEVICE_MISMATCH: [
+    "warn",
     "Perangkat berbeda",
-    "Server sudah dipasangkan dengan profil lain.",
+    "Gunakan profil Brave yang sudah terhubung ke server.",
   ],
   IDLE: [
-    "Server terhubung",
-    "Buka LMS untuk memeriksa sesi. Exam Mode nonaktif.",
+    "neutral",
+    "Menunggu LMS",
+    "Buka tab LMS untuk memulai pengecekan otomatis.",
   ],
-  VALID: ["Sesi browser aktif", "Server terhubung. Exam Mode nonaktif."],
+  VALID: [
+    "good",
+    "Sesi aktif",
+    "Sesi dicek otomatis tiap menit selama tab LMS terbuka.",
+  ],
   RESTORED: [
+    "good",
     "Sesi dipulihkan",
-    "Muat ulang tab LMS setelah menyimpan pekerjaan.",
+    "Simpan pekerjaan dulu, lalu muat ulang tab LMS.",
   ],
   SESSION_EXPIRED: [
-    "Sesi server tidak aktif",
-    "Sinkronisasi tidak memicu login baru.",
+    "warn",
+    "Sesi kedaluwarsa",
+    "Sesi LMS di server juga habis. Login ulang di LMS.",
   ],
-  VALIDATION_FAILED: ["Validasi server gagal", "Sesi browser dipertahankan."],
-  EXAM_MODE_ACTIVE: ["Exam Mode aktif", "Sinkronisasi diblokir sampai "],
+  VALIDATION_FAILED: [
+    "warn",
+    "Validasi gagal",
+    "Sesi server belum bisa dicek. Coba lagi nanti.",
+  ],
+  EXAM_MODE_ACTIVE: [
+    "neutral",
+    "Exam Mode aktif",
+    "Sinkronisasi dijeda selama ujian.",
+  ],
   EXAM_CONFIG_INVALID: [
-    "Jadwal tidak valid",
-    "Perbaiki konfigurasi di server. Sinkronisasi diblokir.",
+    "error",
+    "Jadwal bermasalah",
+    "Sinkronisasi dijeda. Periksa jadwal ujian di server.",
   ],
-  UNKNOWN: ["Status sesi belum pasti", "Sesi browser dipertahankan."],
-  DEFERRED: ["Sinkronisasi ditunda", "Status berubah saat pemeriksaan."],
-  UNVERIFIED: ["Pemulihan belum terverifikasi", "Periksa halaman LMS."],
-  UNAVAILABLE: ["Pemeriksaan gagal", "Periksa koneksi ke LMS dan server."],
+  UNKNOWN: [
+    "warn",
+    "Sesi belum pasti",
+    "Sesi browser tidak diubah. Periksa halaman LMS.",
+  ],
+  DEFERRED: [
+    "neutral",
+    "Sinkronisasi ditunda",
+    "Status berubah saat dicek. Buka tab LMS dan coba lagi.",
+  ],
+  UNVERIFIED: [
+    "warn",
+    "Belum terverifikasi",
+    "Periksa halaman LMS untuk memastikan sesi sudah pulih.",
+  ],
+  UNAVAILABLE: [
+    "error",
+    "Gagal mengecek",
+    "Periksa koneksi internet dan coba lagi.",
+  ],
 };
-const button = document.querySelector("#action");
+
+const clock = new Intl.DateTimeFormat("id-ID", {
+  timeZone: "Asia/Jakarta",
+  timeStyle: "medium",
+});
+const examEnd = new Intl.DateTimeFormat("id-ID", {
+  timeZone: "Asia/Jakarta",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+const check = document.querySelector("#check");
+const connect = document.querySelector("#connect");
+const login = document.querySelector("#login");
+const server = document.querySelector("#server");
+const exam = document.querySelector("#exam");
+
 function render({ code, until, checked }) {
-  const [label, detail] = messages[code] || messages.UNAVAILABLE;
+  if (!Object.hasOwn(messages, code)) code = "UNAVAILABLE";
+  const [tone, label, detail] = messages[code];
+  const end = Date.parse(until);
+  const inExam = code === "EXAM_MODE_ACTIVE";
+  const signedOut = code === "SIGN_IN";
+  const unavailable = code === "UNAVAILABLE";
+
+  document.querySelector("#summary").dataset.tone = tone;
   document.querySelector("#label").textContent = label;
-  document.querySelector("#detail").textContent = detail + (until || "");
-  document.querySelector("#time").textContent =
-    "Cek terakhir " + new Date(checked).toLocaleTimeString("id-ID");
-  button.textContent = ["PAIR_REQUIRED", "SIGN_IN"].includes(code)
-    ? "Hubungkan"
-    : "Cek lagi";
+  document.querySelector("#detail").textContent =
+    inExam && Number.isFinite(end)
+      ? `Sinkronisasi dijeda sampai\n${examEnd.format(end)} WIB.`
+      : detail;
+  document.querySelector("#time").textContent = clock.format(checked) + " WIB";
+
+  if (unavailable) server.textContent = "Belum diketahui";
+  else if (signedOut) server.textContent = "Perlu login";
+  else if (code === "PAIR_REQUIRED") server.textContent = "Siap dipasangkan";
+  else if (code === "DEVICE_MISMATCH") server.textContent = "Profil berbeda";
+  else server.textContent = "Terhubung";
+  server.dataset.tone =
+    unavailable || signedOut || code === "DEVICE_MISMATCH" ? "warn" : "good";
+
+  if (unavailable || signedOut) exam.textContent = "Belum diketahui";
+  else if (code === "EXAM_CONFIG_INVALID")
+    exam.textContent = "Jadwal tidak valid";
+  else exam.textContent = inExam ? "Aktif" : "Nonaktif";
+  exam.dataset.tone = code === "EXAM_CONFIG_INVALID" ? "warn" : "";
+
+  login.hidden = !signedOut;
+  connect.hidden = code !== "PAIR_REQUIRED";
 }
+
 async function refresh(mode) {
-  button.disabled = true;
+  const checkLabel = document.querySelector("#check-label");
+  check.disabled = connect.disabled = true;
+  checkLabel.textContent = "Mengecek…";
+  if (mode === "connect") connect.textContent = "Menghubungkan…";
   try {
     render(await chrome.runtime.sendMessage(mode));
   } catch {
     render({ code: "UNAVAILABLE", checked: Date.now() });
   } finally {
-    button.disabled = false;
+    check.disabled = connect.disabled = false;
+    checkLabel.textContent = "Cek lagi";
+    connect.textContent = "Hubungkan";
   }
 }
-button.onclick = () =>
-  refresh(button.textContent === "Hubungkan" ? "connect" : "check");
+
+check.onclick = () => refresh("check");
+connect.onclick = () => refresh("connect");
 refresh("check");

@@ -64,8 +64,8 @@ an existing browser session outside protected windows.
 2. Open `brave://extensions`, enable Developer mode and select **Load unpacked**.
    Select the `extension` directory containing the manifest. If updating an
    existing unpacked installation, reload the new directory.
-3. In the popup, click **Login Cloudflare**, complete the owner login, then
-   reopen the popup and click **Hubungkan**. The server pins the first public
+3. If the popup shows **Login Cloudflare**, complete the owner login and
+   reopen it. Click **Hubungkan** if prompted. The server pins the first public
    key registered by the authorized owner. A non-exportable private key
    stays in this Brave profile. Access sign-in may need repeating when the
    Access session expires.
