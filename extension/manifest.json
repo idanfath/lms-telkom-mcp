@@ -4,7 +4,10 @@
   "version": "2.0.1",
   "description": "Check LMS Telkom session status and restore expired sessions from a paired server.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu3GMPfRmQA7hiCsGqIPLiev26s2+mpaO+upgonAa3YNMXy5W6GHVutoNhSwwPJUwoFHRHCzhNOM/J7NlmaPx9otlTBM1psEwgGgJuVjt8T9gOqlder8jooZlKJNsO7Uy+zwPrqzsYAvs2xh56yxX9eg5/ixj7RSBlUOP/5N4xXyFicjOqT2eGFoHscG29ObrqQWbNtzYVX2AOHbBSQbXr35IeAn7vAyGWFFvAyXaQyzR9+oGJSxhF39z8rtFxyBCU/rZ9xuTI2MyhZSpvJGoNw3iiAecX3t8pgDCCPFoHST4oh+700YxDvaDCki3U8s+/FpCEMbiYOeT1HN3xifmBQIDAQAB",
-  "permissions": ["cookies", "alarms"],
+  "permissions": [
+    "cookies",
+    "alarms"
+  ],
   "host_permissions": [
     "https://lms.telkomuniversity.ac.id/*",
     "https://sync.example.org/*"
@@ -15,6 +18,17 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "LMS Telkom"
+    "default_title": "LMS Telkom",
+    "default_icon": {
+      "16": "icons/16.png",
+      "24": "icons/24.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
   }
 }
