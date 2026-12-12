@@ -1,12 +1,12 @@
 :root {
-  color-scheme: light dark;
-  --paper: light-dark(#fff, #19212e);
-  --ink: light-dark(#18273b, #f5f7fc);
-  --muted: light-dark(#526079, #b8c4d6);
-  --line: light-dark(#dfe5ed, #394557);
-  --accent: light-dark(#c61435, #ff677e);
-  --good: light-dark(#087457, #64dfbb);
-  --warn: light-dark(#995410, #ffbf70);
+  color-scheme: light;
+  --paper: #fff;
+  --ink: #18273b;
+  --muted: #526079;
+  --line: #dfe5ed;
+  --accent: #c61435;
+  --good: #087457;
+  --warn: #995410;
 }
 
 body {
