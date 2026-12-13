@@ -5,8 +5,10 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-from ..core.output import open_output
+from ..core.content import content
+from ..core.output import atomic_download
 from ..core.responses import SessionExpired
+from . import downloads
 
 
 def _has_action_button(soup, pattern):
@@ -63,7 +65,7 @@ def parse_assign_page_state(soup):
     }
 
 
-def get_assign_info(client, cmid):
+def get_assign_info(client, cmid, format="parsed"):
     """Fetch assignment details, instructions, files, due date, and submission status."""
     url = f"/mod/assign/view.php?id={cmid}"
     r = client.get(url)
@@ -180,7 +182,7 @@ def get_assign_info(client, cmid):
     return {
         "cmid": cmid,
         "title": title,
-        "instructions": intro_text,
+        **content("instructions", intro_text, intro_div, format),
         "intro_attachments": intro_attachments,
         "dates": {
             "opens": dates_info.get("opens") or "-",
@@ -204,7 +206,7 @@ def get_assign_info(client, cmid):
     }
 
 
-def download_file_list(client, file_items, filter_names, download_all, out_dir):
+def download_file_list(client, file_items, filter_names, download_all, out_dir, stream_link=None):
     """Download matching file items to out_dir."""
     out_path = Path(out_dir).resolve()
 
@@ -235,31 +237,18 @@ def download_file_list(client, file_items, filter_names, download_all, out_dir):
             "message": f"No files matched your selection. Available files: {available}",
         }
 
-    out_path.mkdir(parents=True, exist_ok=True)
-    downloaded = []
-    for item in targets:
-        filename = item["name"]
-        url = item["url"]
-        target_file = out_path / filename
+    def save_file(item):
+        out_path.mkdir(parents=True, exist_ok=True)
+        target_file = out_path / item["name"]
+        with downloads.open_file(client, item) as response, atomic_download(target_file) as output:
+            for chunk in response.iter_content(chunk_size=65536):
+                output.write(chunk)
+        return str(target_file)
 
-        with client.get(url, stream=True) as response:
-            if (
-                response.status_code != 200
-                or "text/html" in response.headers.get("Content-Type", "").lower()
-            ):
-                raise RuntimeError("Expected an assignment file.")
-            with open_output(target_file) as output:
-                for chunk in response.iter_content(chunk_size=65536):
-                    if chunk:
-                        output.write(chunk)
-            downloaded.append(str(target_file))
-
-    return {
-        "status": "downloaded",
-        "downloaded": downloaded,
-        "count": len(downloaded),
-        "target_dir": str(out_path),
-    }
+    result = downloads.batch(targets, save_file, stream_link)
+    if not stream_link:
+        result["target_dir"] = str(out_path)
+    return result
 
 
 def _get_draft_context(client, cmid):
@@ -301,6 +290,18 @@ def _get_draft_context(client, cmid):
     }
 
 
+def draft_fields(client, ctx, filename):
+    return {
+        "repo_id": 5,
+        "itemid": ctx["itemid"],
+        "title": filename,
+        "author": ctx["author"],
+        "license": "unknown",
+        "sesskey": client.get_sesskey(),
+        "client_id": ctx["client_id"],
+    }
+
+
 def _upload_file_to_draft(client, draft_ctx, file_path):
     """Upload a single file to Moodle draft area."""
     p = Path(file_path).resolve()
@@ -317,17 +318,8 @@ def _upload_file_to_draft(client, draft_ctx, file_path):
     mime_type, _ = mimetypes.guess_type(str(p))
     mime_type = mime_type or "application/octet-stream"
 
-    sesskey = client.get_sesskey()
     with open(p, "rb") as f:
-        data = {
-            "repo_id": 5,
-            "itemid": draft_ctx["itemid"],
-            "title": filename,
-            "author": draft_ctx["author"],
-            "license": "unknown",
-            "sesskey": sesskey,
-            "client_id": draft_ctx["client_id"],
-        }
+        data = draft_fields(client, draft_ctx, filename)
         res = client.post(
             "/repository/repository_ajax.php?action=upload",
             data=data,

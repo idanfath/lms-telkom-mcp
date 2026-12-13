@@ -110,13 +110,17 @@ point it at the MCP port, 8768. The public URL must use HTTPS. HTTP is allowed
 for loopback URLs during local testing. Anyone with a link can use it within
 10 minutes, so keep transfer URLs out of tunnel access logs.
 
-Upload links accept up to 30 MiB and return a path under `LMS_FILES_DIR`.
-Confirm the filename and size with the user before passing the path to an
-assignment tool.
+Default linked downloads and assignment uploads with a `cmid` stream
+through this listener without writing file bodies to the MCP filesystem.
+Disable request and response buffering on any reverse proxy where supported.
+Preserve Content-Length for draft PUT requests (30 MiB maximum). Keep one
+process for both listeners. Pending links and draft references live in its
+memory and become invalid on restart. Moodle manages its own draft storage.
 
-Downloads and uploads get their own folders under `downloads/` and `uploads/`.
-Folders older than 7 days are deleted when the service starts and on each new
-transfer. Files saved to a chosen `out_dir` are kept.
+Uploads without a `cmid` and downloads with `storage: "server"` use
+`uploads/` and `downloads/` under `LMS_FILES_DIR`. Marked folders older
+than 7 days are removed at startup and when creating new transfer folders.
+Files saved to a chosen `out_dir` are kept.
 
 ## Updating
 

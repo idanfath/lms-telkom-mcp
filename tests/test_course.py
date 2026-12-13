@@ -535,11 +535,11 @@ class TestCourseModule(unittest.TestCase):
         self.assertEqual([d["name"] for d in discovered], ["Handout.pdf", "DirectLab.zip"])
         self.assertTrue(bin_probe_602.closed)
 
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            self.assertRaisesRegex(RuntimeError, "text/html"),
-        ):
-            download_course_files(client, 12, files=["Handout.pdf"], out_dir=tmp)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = download_course_files(client, 12, files=["Handout.pdf"], out_dir=tmp)
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("text/html", result["errors"][0]["reason"])
+            self.assertFalse(list(Path(tmp).iterdir()))
 
     def test_course_errorbox_detection_when_sections_empty(self):
         err_html = """

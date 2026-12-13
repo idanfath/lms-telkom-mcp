@@ -3,7 +3,6 @@
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
 
 from mcp.server.fastmcp.exceptions import ToolError
 
@@ -49,11 +48,16 @@ def validate_selection(files: list[str] | None, download_all: bool) -> None:
         raise ToolError("Choose files or download_all, never both.")
 
 
-def refuse_sharepoint(url: str) -> NoReturn:
-    raise ToolError(
-        "SharePoint requires separate Microsoft access. Open its link in a browser. "
-        "Select LMS files by name instead. Earlier files may already have downloaded."
-    )
+transfers = None
+
+
+def destination(out_dir, saving, storage):
+    stream = storage == "stream" or (storage == "auto" and transfers and out_dir == ".")
+    if stream and saving:
+        if not transfers or out_dir != ".":
+            raise ToolError("Streaming requires HTTP file links and no output directory.")
+        return local_path("."), transfers.stream_link
+    return download_dir(out_dir, saving), None
 
 
 def download_assignment(
@@ -63,6 +67,7 @@ def download_assignment(
     files: list[str] | None,
     download_all: bool,
     out_dir: Path,
+    stream_link=None,
 ) -> Result:
     info = assign.get_assign_info(lms, cmid)
     items = info["intro_attachments"] if source == "task" else info["submission"]["files"]
@@ -71,9 +76,9 @@ def download_assignment(
         name = item["name"]
         if not name or name in (".", "..") or Path(name).name != name or "\\" in name:
             raise ToolError("LMS returned an unsafe attachment name.")
-        if (out_dir / name).is_symlink():
+        if not stream_link and (out_dir / name).is_symlink():
             raise ToolError("Choose an output directory without symlinked attachments.")
-    return assign.download_file_list(lms, items, files, download_all, out_dir)
+    return assign.download_file_list(lms, items, files, download_all, out_dir, stream_link)
 
 
 def quiz_cache(cmid: int) -> Path:

@@ -24,13 +24,20 @@ import anyio
 import uvicorn
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from pydantic import PositiveInt
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route, Router
 
-from . import files
+from . import files, runtime
+from .auth.exam_mode import ExamBlocked
+from .auth.oidc import LoginRequired
+from .core.client import LMSClient, _sanitize_filename_component
+from .core.responses import SessionExpired
+from .drafts import Drafts
 from .files import local_path
 from .runtime import SAVE, Result
+from .services import downloads
 
 MAX_BYTES = 30 * 1024 * 1024
 TTL = 600
@@ -157,12 +164,16 @@ class Link:
     expires: float
     upload: bool
     busy: bool = False
+    item: dict | None = None
+    cmid: int | None = None
+    draft_ref: str | None = None
 
 
 class Transfers:
     def __init__(self, public_url: str):
         self.base_url = _base_url(public_url)
         self.root = local_path(".")
+        self.drafts = Drafts()
         self.links: dict[str, Link] = {}
         self.lock = Lock()
         self.app = Router(
@@ -174,17 +185,37 @@ class Transfers:
             if link.expires <= now and not link.busy:
                 del self.links[token]
 
-    def _issue(self, path: Path, *, upload: bool = False) -> tuple[Path, str, str]:
+    def _issue(
+        self, path: Path, *, upload: bool = False, item=None, cmid=None, draft_ref=None
+    ) -> tuple[Path, str, str]:
         with self.lock:
             self._purge(monotonic())
             if len(self.links) >= MAX_LINKS:
                 raise ToolError("Too many active transfer links. Wait for one to expire.")
-            if upload:
+            if upload and not cmid:
                 path = _make_folder(self.root, "uploads") / path.name
             token = secrets.token_urlsafe(32)
-            self.links[token] = Link(path, monotonic() + TTL, upload)
+            self.links[token] = Link(
+                path, monotonic() + TTL, upload, item=item, cmid=cmid, draft_ref=draft_ref
+            )
             expires_at = datetime.fromtimestamp(time() + TTL, UTC).isoformat()
         return path, f"{self.base_url}/files/{token}", expires_at
+
+    def stream_link(self, item):
+        name = _sanitize_filename_component(item["name"])
+        try:
+            _, url, expires = self._issue(Path(name), item=item.copy())
+        except ToolError as exc:
+            raise downloads.FileError(
+                "Transfer link limit reached. Retry after using existing links."
+            ) from exc
+        target = shlex.quote(f"./lms-{secrets.token_hex(4)}/{name}")
+        return {
+            "url": url,
+            "filename": name,
+            "expires_at": expires,
+            "curl": f"curl --fail-with-body --remove-on-error --globoff --create-dirs --output {target} {shlex.quote(url)}",
+        }
 
     def download_link(self, file_path: str) -> Result:
         try:
@@ -224,11 +255,15 @@ class Transfers:
                 links.append({"filename": Path(path).name, "error": str(exc)})
         return links
 
-    def lms_create_upload_link(self, filename: str) -> Result:
-        """Send a file from your own workspace to the MCP server with a one-use curl PUT link.
-        Use the returned path with the assignment tools. Uploading does not submit anything. Files are kept for 7 days.
-        Confirm the filename and size with the user before submitting.
+    def lms_create_upload_link(
+        self, filename: str, cmid: PositiveInt | None = None, draft_ref: str | None = None
+    ) -> Result:
+        """Create a one-use PUT link. Supply cmid to stream to a Moodle draft without submitting.
+        Use the PUT response's latest draft_ref to append a file or submit separately.
+        Omit cmid for a server path retained for seven days.
         """
+        if draft_ref is not None and (not cmid or not draft_ref):
+            raise ToolError("Appending to a draft requires cmid and a nonempty draft_ref.")
         if (
             not filename
             or filename.startswith(".")
@@ -240,7 +275,9 @@ class Transfers:
             raise ToolError(
                 "Provide a plain filename without path separators, control characters or a leading dot."
             )
-        path, url, expires_at = self._issue(Path(filename), upload=True)
+        path, url, expires_at = self._issue(
+            Path(filename), upload=True, cmid=cmid, draft_ref=draft_ref
+        )
         curl = f"curl --fail --globoff -T {shlex.quote('./' + filename)} {shlex.quote(url)}"
         return {
             "url": url,
@@ -248,7 +285,7 @@ class Transfers:
             "max_bytes": MAX_BYTES,
             "expires_at": expires_at,
             "curl": curl,
-            "path": path.as_posix(),
+            **({"cmid": cmid} if cmid else {"path": path.as_posix()}),
         }
 
     def _claim(self, token: str, method: str) -> Link | None:
@@ -276,7 +313,10 @@ class Transfers:
             response = None
             try:
                 with anyio.move_on_after(link.expires - monotonic()):
-                    response = await self._upload(request, link.path)
+                    if link.cmid:
+                        response = await self._draft_upload(request, link)
+                    else:
+                        response = await self._upload(request, link.path)
             finally:
                 with self.lock:
                     if response is not None and response.status_code == 200:
@@ -284,6 +324,8 @@ class Transfers:
                     else:
                         link.busy = False
             await (response or NOT_FOUND)(scope, receive, send)
+        elif link.item:
+            await self._relay(link, request, scope, receive, send)
         else:
             with ExitStack() as stack:
                 try:
@@ -303,6 +345,63 @@ class Transfers:
                 else:
                     response = Response(headers=headers, media_type="application/octet-stream")
                 await response(scope, receive, send)
+
+    async def _draft_upload(self, request, link):
+        try:
+            length = int(request.headers.get("content-length", "0"))
+            if length <= 0:
+                return _error("A positive Content-Length is required", 411)
+            if length > MAX_BYTES:
+                return _error("File too large", 413)
+            result = await runtime.run(
+                self.drafts.upload, request, link.cmid, link.path.name, length, link.draft_ref
+            )
+            return JSONResponse(result, headers=HEADERS)
+        except (ValueError, ClientDisconnect):
+            return _error("Invalid upload", 400)
+        except ToolError:
+            return _error(
+                "Draft upload failed. Check session, assignment limits and draft reference. No submission made.",
+                502,
+            )
+
+    async def _relay(self, link, request, scope, receive, send):
+        headers = {
+            **HEADERS,
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(link.path.name, safe='')}",
+        }
+        if request.method == "HEAD":
+            response = Response(headers=headers, media_type="application/octet-stream")
+            del response.headers["content-length"]
+            await response(scope, receive, send)
+            return
+        with ExitStack() as stack:
+
+            def open_remote():
+                token = runtime.sessions.get()
+                client = LMSClient(token)
+                stack.enter_context(client.session)
+                try:
+                    return stack.enter_context(downloads.open_file(client, link.item))
+                except SessionExpired:
+                    runtime.sessions.invalidate(token)
+                    raise
+
+            try:
+                upstream = await anyio.to_thread.run_sync(open_remote)
+            except (LoginRequired, SessionExpired, ExamBlocked):
+                await _error("LMS session unavailable", 403)(scope, receive, send)
+                return
+            except (downloads.AccessDenied, downloads.FileError, OSError, ValueError) as exc:
+                await _error(downloads.failure(exc), 502)(scope, receive, send)
+                return
+            size = upstream.headers.get("Content-Length", "")
+            if size.isascii() and size.isdecimal() and not upstream.headers.get("Content-Encoding"):
+                headers["Content-Length"] = size
+            response = StreamingResponse(
+                upstream.iter_content(65536), headers=headers, media_type="application/octet-stream"
+            )
+            await response(scope, receive, send)
 
     async def _upload(self, request: Request, path: Path) -> Response:
         try:
@@ -356,6 +455,7 @@ class _Server(uvicorn.Server):
 
 
 def serve_http(mcp: FastMCP, transfers: Transfers, mcp_port: int, files_port: int) -> None:
+    files.transfers = transfers
     files.make_links, files.make_folder = transfers.make_links, transfers.make_folder
     _clean_old(transfers.root)
     mcp.add_tool(transfers.lms_create_upload_link, annotations=SAVE)

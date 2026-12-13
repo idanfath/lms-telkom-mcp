@@ -137,14 +137,15 @@ def test_login_redirect_rejected_before_parsing(monkeypatch):
         call("get_assignment", cmid=8)
 
 
-def test_sharepoint_is_list_only(monkeypatch):
+def test_other_sharepoint_tenants_are_list_only(monkeypatch):
     item = {"source": "sharepoint", "url": "https://test.sharepoint.com/file", "name": "file"}
     monkeypatch.setattr(course, "discover_course_files", Mock(return_value=[item]))
     auth = Mock()
     monkeypatch.setattr("lms_telkom_mcp.auth.session.sign_in", auth)
     assert call("download_course_files", course_id=1)["files"] == [item]
-    with pytest.raises(ToolError, match="SharePoint"):
-        call("download_course_files", course_id=1, download_all=True)
+    result = call("download_course_files", course_id=1, download_all=True)
+    assert result["status"] == "failed"
+    assert "Unsupported SharePoint tenant" in result["errors"][0]["reason"]
     auth.assert_not_called()
 
 

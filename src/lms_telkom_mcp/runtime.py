@@ -107,6 +107,11 @@ async def run(
         raise ToolError("Check course enrollment and access permissions.") from None
     except ToolError:
         raise
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "unknown"
+        raise ToolError(
+            f"LMS HTTP {status}. Check the activity or section ID and access. Verify state before retrying a write."
+        ) from None
     except requests.RequestException:
         raise ToolError(
             "LMS request failed. Check connectivity and verify state before retrying."

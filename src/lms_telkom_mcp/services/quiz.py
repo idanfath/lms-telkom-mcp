@@ -17,6 +17,7 @@ from ..core.client import (
     safe_resolve_target_path,
 )
 from ..core.config import LMS_DOMAIN
+from ..core.content import content
 from ..core.output import open_output, save_output
 from ..core.responses import AccessDenied, SessionExpired
 from .course import _parse_activity_dates_box
@@ -473,7 +474,7 @@ def parse_attempt_summary_html(html_text, base_url=None):
     }
 
 
-def _parse_quiz_view_html(html_text, cmid, base_url=None):
+def _parse_quiz_view_html(html_text, cmid, base_url=None, format="parsed"):
     effective_base = base_url or f"https://{LMS_DOMAIN}/mod/quiz/view.php?id={int(cmid)}"
     soup = BeautifulSoup(html_text or "", "html.parser")
     main_region = soup.find("section", id="region-main") or soup.find("div", role="main") or soup
@@ -789,7 +790,7 @@ def _parse_quiz_view_html(html_text, cmid, base_url=None):
         "section_id": section_id,
         "section_name": section_name,
         "dates": dates,
-        "description": description,
+        **content("description", description, intro_div, format),
         "rules": rules,
         "attempts_allowed": attempts_allowed,
         "time_limit": time_limit,
@@ -809,7 +810,7 @@ def _parse_quiz_view_html(html_text, cmid, base_url=None):
     return parsed_info
 
 
-def _fetch_and_parse_quiz_view(client, cmid):
+def _fetch_and_parse_quiz_view(client, cmid, format="parsed"):
     cid = int(cmid)
     r = client.get(f"/mod/quiz/view.php?id={cid}")
     assert_authenticated_lms_response(r)
@@ -834,16 +835,19 @@ def _fetch_and_parse_quiz_view(client, cmid):
             raise RuntimeError(f"Quiz {cid} unavailable: {alert_msg}")
 
     return _parse_quiz_view_html(
-        r.text, cid, base_url=res_url or f"https://{LMS_DOMAIN}/mod/quiz/view.php?id={cid}"
+        r.text,
+        cid,
+        format=format,
+        base_url=res_url or f"https://{LMS_DOMAIN}/mod/quiz/view.php?id={cid}",
     )
 
 
-def get_quiz_info(client, cmid, attempt_id=None):
+def get_quiz_info(client, cmid, attempt_id=None, format="parsed"):
     """
     Fetch quiz metadata, rules, attempts, SEB/password flags, and optional active attempt summary.
     Strictly 100% GET-only — never performs any HTTP POST.
     """
-    info = _fetch_and_parse_quiz_view(client, cmid)
+    info = _fetch_and_parse_quiz_view(client, cmid, format=format)
     target_aid = int(attempt_id) if attempt_id is not None else info.get("in_progress_attempt_id")
 
     if target_aid is not None:
