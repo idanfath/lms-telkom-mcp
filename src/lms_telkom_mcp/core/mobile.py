@@ -29,6 +29,13 @@ READS = frozenset(
         "message_popup_get_popup_notifications",
         "core_course_get_enrolled_courses_by_timeline_classification",
         "core_course_get_courses_by_field",
+        "core_calendar_get_action_events_by_timesort",
+        "core_calendar_get_calendar_monthly_view",
+        "mod_assign_get_assignments",
+        "mod_assign_get_submission_status",
+        "core_course_get_contents",
+        "mod_quiz_get_user_attempts",
+        "mod_quiz_get_quiz_access_information",
     }
 )
 _SERVICE_ERRORS = frozenset(
