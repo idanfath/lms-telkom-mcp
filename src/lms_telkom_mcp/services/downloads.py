@@ -9,9 +9,10 @@ from bs4 import BeautifulSoup
 
 from ..auth.exam_mode import ExamBlocked, require_unblocked
 from ..auth.oidc import LOGIN_HOST, LoginRequired, configured_session
-from ..core.config import LMS_DOMAIN, USER_AGENT
+from ..core.config import LMS_DOMAIN, STORAGE_HOST, USER_AGENT
 from ..core.responses import AccessDenied, assert_authenticated_lms_response
 from ..core.transport import RestrictedSession, checked_host
+from . import file_cache
 
 TENANTS = {"telkomuniversityofficial.sharepoint.com", "telkomuniversityofficial-my.sharepoint.com"}
 
@@ -107,27 +108,41 @@ def sharepoint(url):
     raise FileError("Too many SharePoint redirects")
 
 
+def _storage(url):
+    """Follow a signed storage link from Moodle without sending any cookie."""
+    with RestrictedSession(STORAGE_HOST) as session:
+        session.trust_env = False
+        session.headers["User-Agent"] = USER_AGENT
+        return session.get(url, stream=True, allow_redirects=False, timeout=30)
+
+
 @contextmanager
-def open_file(client, item, opener=sharepoint):
+def open_file(client, item, opener=sharepoint, **options):
     url = item["url"]
+    redirected = False
     for _ in range(8):
         host = checked_host(urljoin(f"https://{LMS_DOMAIN}/", url))
-        if host != LMS_DOMAIN or item.get("source") == "sharepoint":
+        if host == STORAGE_HOST and redirected:
+            r = _storage(url)
+        elif host != LMS_DOMAIN or item.get("source") == "sharepoint":
             if not opener:
                 raise FileError("SharePoint requires a separate sign-in")
             r = opener(url)
         else:
-            r = client.get(url, stream=True, allow_redirects=False)
+            r = client.get(url, stream=True, allow_redirects=False, **options)
         try:
             if host == LMS_DOMAIN:
                 assert_authenticated_lms_response(r)
                 if 300 <= r.status_code < 400 and r.headers.get("Location"):
                     url = urljoin(r.url, r.headers["Location"])
+                    redirected = True
                     continue
             if r.status_code != 200:
                 raise FileError(f"HTTP {r.status_code}")
             if "html" in r.headers.get("Content-Type", "").lower():
                 raise FileError("Unexpected text/html instead of file")
+            if host == LMS_DOMAIN:
+                r = file_cache.reuse(r)
             yield r
             return
         finally:

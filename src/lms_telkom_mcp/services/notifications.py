@@ -3,6 +3,9 @@ import json
 import re
 
 from bs4 import BeautifulSoup
+from mcp.server.fastmcp.exceptions import ToolError
+
+from .timeline import _campus_time
 
 
 def categorize_notification(n):
@@ -116,97 +119,83 @@ def extract_smart_links(n):
     return primary_link, secondary_links
 
 
+def _entry(n):
+    """Keep the readable parts. Moodle's customdata holds a private file token."""
+    primary, secondary = extract_smart_links(n)
+    created = n.get("timecreated")
+    return {
+        "id": n.get("id"),
+        "subject": n.get("subject", ""),
+        "category": categorize_notification(n),
+        "read": bool(n.get("read")),
+        "created": _campus_time(created).strftime("%Y-%m-%d %H:%M") if created else None,
+        "activity": n.get("contexturlname") or None,
+        "primary_link": primary,
+        "secondary_links": secondary,
+    }
+
+
+def _matches(n, unread_only, search, category):
+    if unread_only and n.get("read"):
+        return False
+    kind = categorize_notification(n)
+    if category and not any(
+        category.lower() in value.lower()
+        for value in (kind, n.get("component") or "", n.get("eventtype") or "")
+    ):
+        return False
+    text = " ".join(
+        [n.get("subject") or "", n.get("fullmessage") or "", n.get("contexturlname") or "", kind]
+    )
+    return not search or search.lower() in text.lower()
+
+
+def _batch(client, offset, limit=50):
+    res = client.call_ajax(
+        "message_popup_get_popup_notifications",
+        {"useridto": 0, "limit": limit, "offset": offset},
+    )
+    return res or {}
+
+
 def get_notifications(client, limit=20, offset=0, unread_only=False, search=None, category=None):
-    """
-    Fetch notifications via Moodle AJAX service with pagination & filtering.
-    """
-    # If search or category filtering is requested, fetch larger batch to filter accurately
-    batch_size = max(limit * 3, 50) if (search or category or unread_only) else limit
-    cur_offset = offset
+    """List notifications. next_offset continues the scan and is None at the end."""
+    filtered = bool(search or category or unread_only)
+    size = 50 if filtered else min(limit, 50)
+    position = offset
     collected = []
-    total_unread = 0
+    unread = 0
+    more = True
 
-    while len(collected) < limit:
-        res = client.call_ajax(
-            "message_popup_get_popup_notifications",
-            {"useridto": 0, "limit": min(batch_size, 50), "offset": cur_offset},
-        )
-        if not res:
-            break
-
-        total_unread = res.get("unreadcount", total_unread)
+    # One call reads at most 200 entries, so a filter with few matches stays quick.
+    while more and len(collected) < limit and position < offset + 200:
+        res = _batch(client, position, size)
+        unread = res.get("unreadcount", unread)
         batch = res.get("notifications", [])
-        if not batch:
-            break
-
+        more = len(batch) == size
         for n in batch:
-            # Filter unread
-            if unread_only and n.get("read"):
-                continue
-
-            # Filter category / type
-            cat = categorize_notification(n)
-            if category:
-                cat_lower = category.lower()
-                comp = n.get("component", "").lower()
-                ev = n.get("eventtype", "").lower()
-                if cat_lower not in cat.lower() and cat_lower not in comp and cat_lower not in ev:
-                    continue
-
-            # Filter search query
-            if search:
-                q = search.lower()
-                text_corpus = (
-                    f"{n.get('subject', '')} "
-                    f"{n.get('fullmessage', '')} "
-                    f"{n.get('contexturlname', '')} "
-                    f"{cat}"
-                ).lower()
-                if q not in text_corpus:
-                    continue
-
-            # Extract smart links
-            prim_link, sec_links = extract_smart_links(n)
-            n_augmented = dict(n)
-            n_augmented["category"] = cat
-            n_augmented["primary_link"] = prim_link
-            n_augmented["secondary_links"] = sec_links
-            collected.append(n_augmented)
-
             if len(collected) >= limit:
+                more = True
                 break
+            position += 1
+            if _matches(n, unread_only, search, category):
+                collected.append(_entry(n))
 
-        cur_offset += len(batch)
-        # If no more filtering requested or raw batch was smaller than requested, break
-        if not (search or category or unread_only) or len(batch) < 50 or cur_offset >= 150:
-            break
-
-    return {"unread_count": total_unread, "count": len(collected), "notifications": collected}
+    return {
+        "unread_count": unread,
+        "count": len(collected),
+        "next_offset": position if more else None,
+        "notifications": collected,
+    }
 
 
 def get_notification_detail(client, notif_id):
-    """Fetch full detail for a specific notification ID."""
-    # Search within recent batches
-    offset = 0
-    while offset < 200:
-        res = client.call_ajax(
-            "message_popup_get_popup_notifications", {"useridto": 0, "limit": 50, "offset": offset}
-        )
-        batch = res.get("notifications", []) if res else []
-        if not batch:
-            break
-
+    """Find a notification by ID among the latest 200 and include its full message."""
+    for offset in range(0, 200, 50):
+        batch = _batch(client, offset).get("notifications", [])
         for n in batch:
-            if n.get("id") == notif_id or str(n.get("id")) == str(notif_id):
-                prim_link, sec_links = extract_smart_links(n)
-                n_aug = dict(n)
-                n_aug["category"] = categorize_notification(n)
-                n_aug["primary_link"] = prim_link
-                n_aug["secondary_links"] = sec_links
-                return n_aug
-
-        offset += len(batch)
+            if str(n.get("id")) == str(notif_id):
+                return {**_entry(n), "message": n.get("fullmessage") or n.get("smallmessage") or ""}
         if len(batch) < 50:
             break
-
-    raise RuntimeError(f"Notification with ID {notif_id} not found in recent notifications.")
+    raise ToolError(f"Notification {notif_id} isn't among the latest 200.")

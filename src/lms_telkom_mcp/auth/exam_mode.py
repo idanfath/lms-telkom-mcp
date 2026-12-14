@@ -1,10 +1,14 @@
 """Re-read the local schedule at each decision that could disrupt a browser session."""
 
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from . import oidc
@@ -32,30 +36,103 @@ class Block:
     until: str | None = None
 
 
+CONFIG_INVALID = Block("EXAM_CONFIG_INVALID", "Check exam_mode in the private config.")
+TIME_FORMAT = "%Y-%m-%d %H:%M"
+MAX_EXAM = timedelta(hours=24)
+
+
 class ExamBlocked(RuntimeError):
     def __init__(self, block: Block):
         self.block = block
         super().__init__(block.code)
 
 
+CONFIG_ERRORS = (
+    KeyError,
+    OSError,
+    TypeError,
+    ValueError,
+    OverflowError,
+    ZoneInfoNotFoundError,
+)
+
+
+def _interval(exam: Exam, zone: ZoneInfo) -> tuple[datetime, datetime]:
+    start, end = (
+        datetime.strptime(value, TIME_FORMAT).replace(tzinfo=zone)
+        for value in (exam.start, exam.end)
+    )
+    if end <= start:
+        raise ValueError("The exam must end after it starts.")
+    return start, end
+
+
+def _load() -> tuple[dict, Schedule]:
+    config = json.loads(oidc.CONFIG_PATH.read_text(encoding="utf-8"))
+    return config, Schedule.model_validate(config["exam_mode"])
+
+
+def describe() -> dict:
+    """The schedule and what it blocks right now, without other config values."""
+    block = protection()
+    result = {"blocked_now": block is not None}
+    if block:
+        result |= {"code": block.code, "reason": block.reason, "blocked_until": block.until}
+        if block.code == "EXAM_CONFIG_INVALID":
+            return result
+    schedule = _load()[1]
+    if not schedule.enabled:
+        result["warning"] = "Exam Mode is disabled in the config. These exams are not protected."
+    elif not schedule.schedules:
+        result["warning"] = "No exams are scheduled, so nothing is protected."
+    return result | {
+        "enabled": schedule.enabled,
+        "timezone": schedule.timezone,
+        "buffer_minutes": schedule.buffer_minutes,
+        "exams": [exam.model_dump() for exam in schedule.schedules],
+    }
+
+
+def add_exam(name: str, start: str, end: str) -> dict:
+    """Append one exam. Nothing here can shorten or remove existing protection."""
+    path = Path(oidc.CONFIG_PATH).resolve()
+    with FileLock(path.with_name("config.lock"), timeout=10):
+        config, schedule = _load()
+        zone = ZoneInfo(schedule.timezone)
+        exam = Exam(name=name, start=start, end=end)
+        begins, ends = _interval(exam, zone)
+        if ends - begins > MAX_EXAM:
+            raise ValueError("An exam can last 24 hours at most. Add each session separately.")
+        if ends <= datetime.now(zone):
+            raise ValueError("The exam has already ended. Check the date.")
+        exam.start, exam.end = (value.strftime(TIME_FORMAT) for value in (begins, ends))
+        if exam in schedule.schedules:
+            return {"status": "already_scheduled", **describe()}
+        config["exam_mode"]["schedules"].append(exam.model_dump())
+        # The file can hold a Microsoft session: keep it 0600 and never leave it half written.
+        with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+            try:
+                json.dump(config, tmp, indent=2, ensure_ascii=False)
+                tmp.write("\n")
+                tmp.close()
+                os.replace(tmp.name, path)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+    return {"status": "added", **describe()}
+
+
 def protection(now: datetime | None = None) -> Block | None:
     try:
-        config = json.loads(oidc.CONFIG_PATH.read_text(encoding="utf-8"))
-        schedule = Schedule.model_validate(config["exam_mode"])
+        schedule = _load()[1]
         zone = ZoneInfo(schedule.timezone)
         current = now.astimezone(zone) if now else datetime.now(zone)
         buffer = timedelta(minutes=schedule.buffer_minutes)
         windows = []
         for exam in schedule.schedules:
-            start, end = (
-                datetime.strptime(value, "%Y-%m-%d %H:%M").replace(tzinfo=zone)
-                for value in (exam.start, exam.end)
-            )
-            if end <= start:
-                raise ValueError("Invalid interval")
+            start, end = _interval(exam, zone)
             windows.append((start - buffer, end + buffer, exam.name))
-    except (KeyError, OSError, TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
-        return Block("EXAM_CONFIG_INVALID", "Check exam_mode in the private config.")
+    except CONFIG_ERRORS:
+        return CONFIG_INVALID
 
     if schedule.enabled:
         # Consecutive buffered exams are one uninterrupted protection window.

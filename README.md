@@ -103,6 +103,9 @@ pairing, and how to revoke a device.
 | `lms_list_courses` | List your courses and lecturers |
 | `lms_get_course_sections`, `lms_get_section` | Show activities, links and files |
 | `lms_download_course_files` | List or download files from a course or section |
+| `lms_get_page` | Read a Page activity's text, links and images |
+| `lms_get_forum`, `lms_get_forum_topic` | List forum topics and read their posts |
+| `lms_download_files` | Download images and attachments by URL |
 | **Assignments** | |
 | `lms_get_timeline` | Show deadlines and undated tasks, seven days ahead by default |
 | `lms_get_assignment` | Read instructions, file limits and submission status |
@@ -114,7 +117,10 @@ pairing, and how to revoke a device.
 | `lms_get_quiz_info` | Check availability and attempts without starting the quiz |
 | `lms_review_quiz` | Review a finished attempt, if the lecturer allows it |
 | **Notifications** | |
-| `lms_list_notifications`, `lms_get_notification` | Search and read the latest notifications |
+| `lms_list_notifications`, `lms_get_notification` | Search and read notifications. `next_offset` continues the list |
+| **Exam Mode** | |
+| `lms_get_exam_schedule` | Show scheduled exams and whether protection is active |
+| `lms_add_exam` | Add an exam. Removing or changing one needs the config file |
 | **File transfers** | |
 | `lms_create_upload_link` | Stream a file to a Moodle draft or stage it on the server |
 
@@ -129,10 +135,26 @@ and `description_html`. Section summaries use `summary_text` and `summary_html`.
 Assignments use `instructions` and `instructions_html`. Quiz descriptions
 use the same field names as labels. Treat HTML as untrusted input.
 
+Images appear in the text as `[image: name]`, at the spot where Moodle shows
+them, and formulas as `$TeX$`. An `images` list has the URLs. Pass them to
+`lms_download_files` to open the images. Course `download_all` leaves images out
+and reports `images_not_included`. Images marked `external` are hosted elsewhere
+and can't be downloaded through the server.
+
+### Pages and forums
+
+`lms_get_page` returns the content of a Page activity, which
+`lms_get_section` only lists by name. A closed page reports its dates instead.
+
+`lms_get_forum` lists topics and `lms_get_forum_topic` returns the posts. Both
+only read. Some forums hide replies until you post, which Moodle explains in
+`notices`. Book and H5P content isn't supported.
+
 ### Transferring files
 
 In HTTP mode with `LMS_PUBLIC_URL` configured, each link works once and expires
-after 10 minutes. Keep links and draft references private.
+after 10 minutes. If the server cannot open the LMS file, the link stays valid
+for another try. Keep links and draft references private.
 
 - Download tools stream files through the server by default. Run each returned
   curl command in your workspace. A `ready` result means links were issued.
@@ -173,6 +195,23 @@ lms_list_notifications        {"unread_only":true,"limit":5}
 
 </details>
 
+### Caching
+
+LMS answers one request per session at a time, so slow-changing details are kept for a while.
+Submission status, grades, quiz info and timeline deadlines are always live.
+
+| Kept | For |
+| --- | --- |
+| Lecturers | 3 days |
+| Finished quiz reviews | 3 days once every mark and answer key is shown, otherwise 10 minutes |
+| Assignment file limits, opening dates and which courses have undated work | 3 hours |
+| Course sections and file lists | 30 minutes |
+| Course files stored on LMS | 10 days after last use, up to 2 GB |
+
+Pass `refresh` to skip the cache. Files need no `refresh`: each download first checks with LMS that
+the file hasn't changed. SharePoint files are never kept. Files live in
+`~/.cache/lms-telkom-mcp/files`; everything else is in memory and ends with the process.
+
 ## Before you let it write
 
 - Submitting or editing can finalize your work, and cancelling removes the
@@ -210,6 +249,11 @@ server won't sign in again and the extension stops syncing.
 
 Keep `estsauthpersistent` in the same file if you set it there. You need this
 file even if your Microsoft session comes from an environment variable.
+
+Or ask your assistant to add one with `lms_add_exam`. Times use the configured
+timezone, and one exam can last 24 hours at most. The service needs write access
+to the config folder for this. Edit the file yourself to change, remove or
+disable exams. No tool can weaken the protection.
 
 - The block starts 15 minutes before each exam and ends 15 minutes after.
   `buffer_minutes` accepts 0 to 1440.

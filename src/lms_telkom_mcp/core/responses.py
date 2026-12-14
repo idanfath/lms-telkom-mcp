@@ -22,6 +22,7 @@ _LOGIN_PAGE = re.compile(
 )
 _EXPIRED_CODES = {
     "requireloginerror",
+    "servicerequireslogin",
     "invalidsesskey",
     "sessionerror",
     "notloggedin",

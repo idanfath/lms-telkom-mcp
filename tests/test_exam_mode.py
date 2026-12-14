@@ -1,11 +1,13 @@
+import asyncio
 import json
 from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 
-from lms_telkom_mcp import runtime
-from lms_telkom_mcp.auth import oidc, session
+from lms_telkom_mcp import runtime, server
+from lms_telkom_mcp.auth import exam_mode, oidc, session
 from lms_telkom_mcp.auth.exam_mode import ExamBlocked, protection
 
 
@@ -104,3 +106,61 @@ def test_configured_buffer(minutes, code):
     oidc.CONFIG_PATH.write_text(json.dumps(data))
     block = protection(datetime.fromisoformat("2026-12-15T07:50+07:00"))
     assert (block.code if block else None) == code
+
+
+def add(**exam):
+    return asyncio.run(server.mcp.call_tool("lms_add_exam", exam))[1]
+
+
+def test_add_exam_keeps_config_private():
+    data = json.loads(oidc.CONFIG_PATH.read_text()) | {"estsauthpersistent": "secret"}
+    oidc.CONFIG_PATH.write_text(json.dumps(data))
+    exam = {"name": "UAS AKA", "start": "2099-01-05 08:00", "end": "2099-01-05 10:00"}
+    result = add(**exam)
+    assert result["status"] == "added" and result["exams"] == [exam]
+    assert "secret" not in str(result)
+    assert add(**exam)["status"] == "already_scheduled"
+    saved = json.loads(oidc.CONFIG_PATH.read_text())
+    assert saved["estsauthpersistent"] == "secret"
+    assert saved["exam_mode"]["schedules"] == [exam]
+    assert oidc.CONFIG_PATH.stat().st_mode & 0o077 == 0
+    assert protection(datetime.fromisoformat("2099-01-05T07:50+07:00"))
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        ("2099-01-05 10:00", "2099-01-05 08:00"),
+        ("2099-01-05 08:00", "2099-01-07 08:00"),
+        ("2001-01-05 08:00", "2001-01-05 10:00"),
+        ("2099-02-30 08:00", "2099-02-30 10:00"),
+        ("tomorrow", "2099-01-05 10:00"),
+    ],
+)
+def test_bad_exam_changes_nothing(start, end):
+    before = oidc.CONFIG_PATH.read_bytes()
+    with pytest.raises(ToolError):
+        add(name="UAS", start=start, end=end)
+    assert oidc.CONFIG_PATH.read_bytes() == before
+
+
+@pytest.mark.parametrize("content", ["{}", "broken", "null", None])
+def test_add_exam_rejects_broken_config(content):
+    if content is None:
+        oidc.CONFIG_PATH.unlink()
+    else:
+        oidc.CONFIG_PATH.write_text(content)
+    with pytest.raises(ToolError, match="not added"):
+        add(name="UAS", start="2099-01-05 08:00", end="2099-01-05 10:00")
+    result = asyncio.run(server.lms_get_exam_schedule())
+    assert result["code"] == "EXAM_CONFIG_INVALID"
+
+
+def test_schedule_warns_when_unprotected():
+    assert "nothing is protected" in asyncio.run(server.lms_get_exam_schedule())["warning"]
+
+
+def test_add_exam_read_only_folder(monkeypatch):
+    monkeypatch.setattr(exam_mode, "FileLock", Mock(side_effect=PermissionError))
+    with pytest.raises(ToolError, match="cannot write"):
+        add(name="UAS", start="2099-01-05 08:00", end="2099-01-05 10:00")

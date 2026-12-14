@@ -4,9 +4,13 @@ import re
 import urllib.parse
 from pathlib import Path, PurePosixPath
 
+from . import cache
 from .config import CACHE_DIR, LMS_CHECK_URL, LMS_DOMAIN, USER_AGENT
 from .responses import SessionExpired, assert_authenticated_lms_response, check_response
 from .transport import RestrictedSession
+
+# Moodle keeps one sesskey per session. A rejected key is dropped at once.
+SESSKEY_TTL = cache.DAY
 
 
 def normalize_lms_url(url, base_url=None):
@@ -215,6 +219,9 @@ def redact_html_secrets(html_str):
         return ""
     text = str(html_str)
 
+    # Moodle embeds a permanent per-user file token in these URLs.
+    text = re.sub(r"(tokenpluginfile\.php\\?/)[^/\\\"'\s]+", r"\1REDACTED", text)
+
     # 1. JSON "sesskey":"..." or 'sesskey':'...' (including backslash-escaped quotes)
     text = re.sub(
         r'(["\']sesskey["\']\s*:\s*["\'])[^"\']+(["\'])',
@@ -309,19 +316,46 @@ class LMSClient:
         if not matches:
             raise SessionExpired("No authenticated dashboard.")
         self._sesskey = matches[0]
+        # Every new session passes here, so another account never sees this one's cached pages.
+        if user := re.search(r'"userId":"?(\d+)', res.text):
+            cache.set_owner(user[1])
+        cache.put(self._sesskey_cache_key(), self._sesskey, SESSKEY_TTL)
         return self._sesskey
 
-    def call_ajax(self, methodname, args=None, index=0):
-        sesskey = self.get_sesskey()
-        payload = [{"index": index, "methodname": methodname, "args": args or {}}]
-        res = self.post(f"/lib/ajax/service.php?sesskey={sesskey}", json=payload)
-        assert_authenticated_lms_response(res)
+    def _sesskey_cache_key(self):
+        return ("sesskey", self.session.cookies.get("MoodleSession", domain=LMS_DOMAIN))
+
+    def call_ajax_batch(self, calls):
+        """Run several (methodname, args) calls in one request, which Moodle answers far faster.
+        Moodle stops at the first error, so put optional calls last. Failed calls return an exception.
+        """
+        # Writes always read a fresh key with get_sesskey. Only these reads reuse a cached one.
+        sesskey = self._sesskey or cache.get(self._sesskey_cache_key()) or self.get_sesskey()
+        payload = [
+            {"index": i, "methodname": name, "args": args or {}}
+            for i, (name, args) in enumerate(calls)
+        ]
+        try:
+            res = self.post(f"/lib/ajax/service.php?sesskey={sesskey}", json=payload)
+            assert_authenticated_lms_response(res)
+        except SessionExpired:
+            cache.forget("sesskey")
+            raise
         data = res.json()
-        if not isinstance(data, list) or not data or data[0].get("error"):
-            err_msg = (
-                data[0].get("exception", {}).get("message")
-                if isinstance(data, list) and data
-                else res.text
-            )
-            raise RuntimeError(f"Moodle AJAX call failed ({methodname}): {err_msg}")
-        return data[0].get("data")
+        if not isinstance(data, list):
+            raise RuntimeError(f"Moodle AJAX call failed ({calls[0][0]}): {res.text}")  # noqa: TRY004
+        results = []
+        for i, (name, _) in enumerate(calls):
+            entry = data[i] if i < len(data) else {"error": True}
+            if entry.get("error"):
+                message = (entry.get("exception") or {}).get("message") or "not run"
+                results.append(RuntimeError(f"Moodle AJAX call failed ({name}): {message}"))
+            else:
+                results.append(entry.get("data"))
+        return results
+
+    def call_ajax(self, methodname, args=None):
+        result = self.call_ajax_batch([(methodname, args)])[0]
+        if isinstance(result, RuntimeError):
+            raise result
+        return result

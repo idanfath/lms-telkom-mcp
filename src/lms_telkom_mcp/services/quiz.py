@@ -6,7 +6,9 @@ import urllib.parse
 from pathlib import Path
 
 from bs4 import BeautifulSoup
+from mcp.server.fastmcp.exceptions import ToolError
 
+from ..core import cache, pages
 from ..core.client import (
     assert_authenticated_lms_response,
     ensure_quiz_cache_dir,
@@ -17,18 +19,21 @@ from ..core.client import (
     safe_resolve_target_path,
 )
 from ..core.config import LMS_DOMAIN
-from ..core.content import content
+from ..core.content import (
+    _extract_alert_danger_message,
+    closed_reason,
+    content,
+    images,
+    is_ui_icon,
+    mark_images,
+)
 from ..core.output import open_output, save_output
 from ..core.responses import AccessDenied, SessionExpired
+from . import downloads
 from .course import _parse_activity_dates_box
 
-_UI_ICON_CLASSES = {
-    "icon",
-    "questioncorrectnessicon",
-    "questionflagimage",
-    "activityicon",
-    "emoticon",
-}
+REVIEW_TTL = 3 * cache.DAY
+INCOMPLETE_REVIEW_TTL = 10 * 60
 
 _CONTENT_TYPE_EXT_MAP = {
     "image/png": ".png",
@@ -61,6 +66,8 @@ def _clean_rich_text(node):
     clone = BeautifulSoup(str(node), "html.parser")
     for hidden in clone.select(".accesshide, .sr-only, script, style"):
         hidden.decompose()
+
+    mark_images(clone)
 
     pre_blocks = []
     for pre in clone.find_all("pre"):
@@ -120,17 +127,24 @@ def _clean_rich_text(node):
     return joined
 
 
-def _extract_alert_danger_message(soup):
-    for sel in ("#user-notifications .alert-danger", "#region-main .alert-danger", ".box.errorbox"):
-        alert = soup.select_one(sel)
-        if alert is not None:
-            clone = BeautifulSoup(str(alert), "html.parser")
-            for btn in clone.select("button, .sr-only, .accesshide"):
-                btn.decompose()
-            msg = re.sub(r"\s+", " ", clone.get_text(" ", strip=True)).strip()
-            if msg:
-                return msg
-    return None
+def _question_text(node, slot_prefix):
+    """Question text with each answer blank shown in place as its input short_name, e.g. [p1]."""
+    if node is None:
+        return ""
+    clone = BeautifulSoup(str(node), "html.parser")
+    for el in clone.find_all(["select", "textarea", "input", "button"]):
+        name = el.get("name") or ""
+        kind = (el.get("type") or "text").lower()
+        if (
+            el.name != "button"
+            and slot_prefix
+            and name.startswith(slot_prefix)
+            and (el.name != "input" or kind in ("text", "number"))
+        ):
+            el.replace_with(f" [{name.removeprefix(slot_prefix)}] ")
+        else:
+            el.decompose()
+    return _clean_rich_text(clone)
 
 
 def _format_seconds_hms(seconds):
@@ -156,16 +170,6 @@ def _extract_timer_seconds(html_text):
         if m:
             return int(m.group(1))
     return None
-
-
-def _is_ui_icon_img(img_tag):
-    src = html.unescape(img_tag.get("src") or "").strip()
-    if not src:
-        return True
-    if "/theme/image.php/" in src or "/pix/" in src:
-        return True
-    classes = {c.lower() for c in (img_tag.get("class") or [])}
-    return bool(classes & _UI_ICON_CLASSES)
 
 
 def _infer_extension_from_content_type(content_type):
@@ -203,18 +207,8 @@ def _download_media_url(
     fallback_stem="media",
 ):
     """Download an authenticated LMS media URL into cache_dir_path, rejecting text/html."""
-    r = client.get(norm_url, stream=True)
-    try:
-        assert_authenticated_lms_response(r)
-        if r.status_code != 200:
-            raise RuntimeError(f"Failed to download quiz media '{norm_url}' (HTTP {r.status_code})")
-
+    with downloads.open_file(client, {"url": norm_url}, None) as r:
         ctype = ((r.headers or {}).get("Content-Type") or "").lower()
-        if "text/html" in ctype:
-            raise ValueError(
-                f"Rejected text/html response when downloading quiz media '{norm_url}'"
-            )
-
         cd = (r.headers or {}).get("Content-Disposition")
         raw_name = (
             parse_content_disposition_filename(cd)
@@ -238,9 +232,6 @@ def _download_media_url(
                 if chunk:
                     fh.write(chunk)
         return str(target_path)
-    finally:
-        if hasattr(r, "close"):
-            r.close()
 
 
 def _extract_media_from_node(
@@ -267,7 +258,7 @@ def _extract_media_from_node(
 
     raw_sources = []
     for img in node.find_all("img"):
-        if _is_ui_icon_img(img):
+        if is_ui_icon(img):
             continue
         src = html.unescape(img.get("src") or "").strip()
         if src:
@@ -512,6 +503,11 @@ def _parse_quiz_view_html(html_text, cmid, base_url=None, format="parsed"):
     act_info = main_region.select_one(".activity-information[data-activityname]")
     if act_info and (act_info.get("data-activityname") or "").strip():
         title = html.unescape(act_info["data-activityname"]).strip()
+    if not title and not soup.select_one("ol.breadcrumb") and soup.title:
+        # Safe Exam Browser pages have no breadcrumb and their heading names the course.
+        # Their tab title is "COURSE: Quiz name | LMS".
+        _, _, tab_title = _clean_rich_text(soup.title).rpartition(" | ")[0].partition(": ")
+        title = tab_title.strip()
     if not title:
         h1 = soup.select_one(".page-header-headings h1")
         if h1:
@@ -791,6 +787,7 @@ def _parse_quiz_view_html(html_text, cmid, base_url=None, format="parsed"):
         "section_name": section_name,
         "dates": dates,
         **content("description", description, intro_div, format),
+        "images": images(intro_div, base_url or f"https://{LMS_DOMAIN}/mod/quiz/view.php"),
         "rules": rules,
         "attempts_allowed": attempts_allowed,
         "time_limit": time_limit,
@@ -818,10 +815,8 @@ def _fetch_and_parse_quiz_view(client, cmid, format="parsed"):
     soup = BeautifulSoup(r.text or "", "html.parser")
     res_url = getattr(r, "url", "") or ""
     if "/course/view.php" in res_url:
-        alert_msg = (
-            _extract_alert_danger_message(soup) or "Activity is currently hidden or unavailable."
-        )
-        raise RuntimeError(f"Quiz {cid} unavailable: {alert_msg}")
+        alert_msg = closed_reason(soup, cid) or "Activity is currently hidden or unavailable."
+        raise ToolError(f"Quiz {cid} unavailable: {alert_msg}")
 
     if r.status_code != 200:
         raise RuntimeError(f"Failed to fetch quiz {cid} (HTTP {r.status_code})")
@@ -832,7 +827,7 @@ def _fetch_and_parse_quiz_view(client, cmid, format="parsed"):
     ):
         alert_msg = _extract_alert_danger_message(soup)
         if alert_msg:
-            raise RuntimeError(f"Quiz {cid} unavailable: {alert_msg}")
+            raise ToolError(f"Quiz {cid} unavailable: {alert_msg}")
 
     return _parse_quiz_view_html(
         r.text,
@@ -1146,7 +1141,7 @@ def _parse_single_question_div(
 
     formulation = que_div.select_one(".formulation")
     qtext_div = formulation.select_one(".qtext") if formulation else None
-    prompt_text = _clean_rich_text(qtext_div if qtext_div is not None else formulation)
+    prompt_text = _question_text(qtext_div if qtext_div is not None else formulation, slot_prefix)
 
     q_tag = str(q_number) if q_number is not None else f"slot{slot or 0}"
 
@@ -1482,6 +1477,13 @@ def _parse_review_summary_table(soup):
     return summary
 
 
+def _review_complete(questions):
+    graded = [q for q in questions if q.get("qtype") != "description"]
+    return bool(graded) and all(
+        q.get("right_answer") and re.search(r"\d\S* out of", q.get("marks") or "") for q in graded
+    )
+
+
 def get_quiz_review(
     client,
     cmid,
@@ -1491,6 +1493,7 @@ def get_quiz_review(
     media_dir=None,
     dump_html_dir=None,
     cache_dir=None,
+    refresh=False,
 ):
     """
     Fetch and parse post-submission quiz review (review.php?attempt=X&cmid=Y&showall=1).
@@ -1508,7 +1511,7 @@ def get_quiz_review(
             if (a.get("status") or "").lower().startswith("finished")
         ]
         if not finished:
-            raise RuntimeError(f"No finished attempts found to review for quiz {cid}.")
+            raise ToolError(f"No finished attempts found to review for quiz {cid}.")
         latest = _pick_latest_attempt(finished)
         fallback_card_summary = {
             k: v
@@ -1540,7 +1543,9 @@ def get_quiz_review(
 
     rev_path = f"/mod/quiz/review.php?attempt={target_aid}&cmid={cid}&showall=1"
     rev_base = f"https://{LMS_DOMAIN}{rev_path}"
-    r = client.get(rev_path, allow_redirects=False)
+    key = ("review", target_aid, cid)
+    saved = None if refresh else pages.load(key)
+    r = saved or client.get(rev_path, allow_redirects=False)
     assert_authenticated_lms_response(r)
 
     if 300 <= r.status_code < 400:
@@ -1652,4 +1657,7 @@ def get_quiz_review(
     }
     if dump_html_dir is not None:
         rev_dict["page_html_paths"] = page_html_paths
+    if not saved:
+        # Answer keys, essay grades and feedback can appear later, so recheck until all are there.
+        pages.save(key, r, REVIEW_TTL if _review_complete(questions) else INCOMPLETE_REVIEW_TTL)
     return rev_dict

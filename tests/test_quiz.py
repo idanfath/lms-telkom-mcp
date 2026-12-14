@@ -2,6 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from mcp.server.fastmcp.exceptions import ToolError
+
 from lms_telkom_mcp.core.config import LMS_DOMAIN
 from lms_telkom_mcp.services.quiz import (
     _clean_rich_text,
@@ -305,7 +307,7 @@ class TestQuizInfo(unittest.TestCase):
             info["active_attempt_summary"]["due_by"], "Saturday, 3 January 2026, 8:22 AM"
         )
 
-        with self.assertRaisesRegex(RuntimeError, "currently hidden"):
+        with self.assertRaisesRegex(ToolError, "currently hidden"):
             get_quiz_info(client, 50102)
 
 
@@ -432,3 +434,21 @@ class TestQuizReview(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_question_text_keeps_formulas_and_blanks():
+    from bs4 import BeautifulSoup
+
+    from lms_telkom_mcp.services.quiz import _clean_rich_text, _question_text
+
+    tex = '<img class="texrender" alt="{}" src="/filter/tex/pix.php/a.svg">'
+    node = BeautifulSoup(
+        f"<div>Given {tex.format('a<sup')} and x<sup>{tex.format('n^2')}</sup>: "
+        '<label class="sr-only">Blank 1</label><select name="q1:2_p1"><option>A</option>'
+        '<option>B</option></select> = <input type="text" name="q1:2_ans1">'
+        '<input type="hidden" name="q1:2_x" value="hid"><button name="q1:2_-submit">Check</button></div>',
+        "html.parser",
+    )
+    assert _question_text(node, "q1:2_") == "Given $a<sup$ and x^{$n^2$}: [p1] = [ans1]"
+    label = BeautifulSoup(f"<label>{tex.format('n^2')}</label>", "html.parser")
+    assert _clean_rich_text(label) == "$n^2$"

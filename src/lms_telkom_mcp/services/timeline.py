@@ -1,17 +1,26 @@
+import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
+from mcp.server.fastmcp.exceptions import ToolError
 
+from ..core import cache
 from ..core.config import LMS_DOMAIN
+from ..core.content import open_activity
 from ..core.responses import SessionExpired
 from .assign import parse_assign_page_state
+from .quiz import _parse_quiz_view_html
 
 # LMS pages show campus time. The server may run in UTC.
 CAMPUS_TZ = ZoneInfo("Asia/Jakarta")
+
+# How long to trust which courses have undated work, and when assignments opened.
+STATIC_TTL = 3 * cache.HOUR
 
 
 def _campus_time(timestamp):
@@ -34,67 +43,63 @@ def _is_submitted_status(status):
     return bool(status and status.strip().lower().startswith("submitted"))
 
 
-def _fetch_action_events(client, timesortfrom, timesortto, limit=50):
-    events = []
-    after_id = 0
-    while True:
-        params = {
-            "timesortfrom": timesortfrom,
-            "timesortto": timesortto,
-            "limitnum": min(limit, 50),
-        }
-        if after_id > 0:
-            params["aftereventid"] = after_id
+def _action_events_call(timesortfrom, timesortto, after_id=0):
+    args = {"timesortfrom": timesortfrom, "timesortto": timesortto, "limitnum": 50}
+    if after_id:
+        args["aftereventid"] = after_id
+    return "core_calendar_get_action_events_by_timesort", args
 
-        res = client.call_ajax("core_calendar_get_action_events_by_timesort", params)
-        batch = res.get("events", []) if res else []
-        if not batch:
-            break
+
+def _fetch_more_action_events(client, first_page, timesortfrom, timesortto):
+    batch = (first_page or {}).get("events", [])
+    events = list(batch)
+    while len(batch) == 50 and batch[-1].get("id"):
+        page = client.call_ajax(*_action_events_call(timesortfrom, timesortto, batch[-1]["id"]))
+        batch = (page or {}).get("events", [])
         events.extend(batch)
-        if len(batch) < 50:
-            break
-        after_id = batch[-1].get("id", 0)
-        if not after_id:
-            break
     return events
 
 
-def _fetch_monthly_events(client, past_limit, now):
-    # Determine which months overlap [past_limit, now]
-    start_dt = _campus_time(past_limit)
-    end_dt = _campus_time(now)
-
-    year_months = set()
-    cur_y, cur_m = start_dt.year, start_dt.month
-    while (cur_y < end_dt.year) or (cur_y == end_dt.year and cur_m <= end_dt.month):
-        year_months.add((cur_y, cur_m))
-        cur_m += 1
-        if cur_m > 12:
-            cur_m = 1
-            cur_y += 1
-
-    events = []
-    for y, m in sorted(year_months):
-        try:
-            res = client.call_ajax(
-                "core_calendar_get_calendar_monthly_view", {"year": y, "month": m}
-            )
-            for w in res.get("weeks", []):
-                for d in w.get("days", []):
-                    for ev in d.get("events", []):
-                        t = ev.get("timestart")
-                        # Only keep relevant deadline event types
-                        if t and past_limit <= t <= now and ev.get("eventtype") in ("due", "close"):
-                            events.append(ev)
-        except SessionExpired:
-            raise
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-            # Optional enrichment can fail independently of the main result.
-            continue
-    return events
+def _month_calls(past_limit, now):
+    """One calendar call per campus month that overlaps [past_limit, now]."""
+    start, end = _campus_time(past_limit), _campus_time(now)
+    months = range(start.year * 12 + start.month - 1, end.year * 12 + end.month)
+    return [
+        ("core_calendar_get_calendar_monthly_view", {"year": m // 12, "month": m % 12 + 1})
+        for m in months
+    ]
 
 
-def _enrich_single_event(client, ev, is_past):
+def _past_events(months, past_limit, now):
+    return [
+        ev
+        for month in months
+        if isinstance(month, dict)
+        for week in month.get("weeks", [])
+        for day in week.get("days", [])
+        for ev in day.get("events", [])
+        if past_limit <= (ev.get("timestart") or 0) <= now
+        and ev.get("eventtype") in ("due", "close")
+    ]
+
+
+def _visible_assignments(state):
+    """Assignment IDs in a course-state reply, or None if it can't be read."""
+    try:
+        return {
+            int(cm["id"])
+            for cm in json.loads(state)["cm"]
+            if cm.get("module") == "assign" and cm.get("uservisible")
+        }
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def _cmid(url):
+    return int((parse_qs(urlsplit(url or "").query).get("id") or ["0"])[0])
+
+
+def _enrich_single_event(client, ev, is_past, index_status=None):
     mod = ev.get("modulename", "").lower()
     url = ev.get("url", "")
     res = {
@@ -110,35 +115,32 @@ def _enrich_single_event(client, ev, is_past):
     if not url:
         return ev, res
 
+    # Moodle only offers this action while submissions are open. The fresh course index separates
+    # "No submission" from a draft, so these two live answers replace a slow page read.
+    opened = cache.get(("opened", _cmid(url)))
+    action = ev.get("action") or {}
+    if mod == "assign" and opened and action.get("actionable") and index_status == "No submission":
+        res.update(opened, status=index_status, can_submit=True, can_edit=False)
+        res["submission_state"] = "open"
+        return ev, res
+
     try:
-        r = client.get(url, timeout=10)
-        text = r.text
-        soup = BeautifulSoup(text, "html.parser")
+        if mod not in ("quiz", "assign"):
+            return ev, res
+        r, soup = open_activity(client, url, mod.title(), timeout=10)
 
         if mod == "quiz":
-            is_seb = bool(
-                "quizaccess_seb" in text
-                or "Safe Exam Browser" in text
-                or soup.find("a", href=re.compile(r"(\.seb|seb://)"))
+            info = _parse_quiz_view_html(r.text, 0, base_url=r.url)
+            res["seb"] = info["requires_seb"]
+            finished = any(
+                (a.get("status") or "").lower().startswith("finished") for a in info["attempts"]
             )
-            res["seb"] = is_seb
-
-            # Check status
-            table = soup.find("table", class_="generaltable")
-            if table and "Finished" in table.get_text():
-                grade_match = re.search(
-                    r"Grade\s*\|\s*([\d\.]+\s*out of\s*[\d\.]+)", table.get_text()
-                )
-                if grade_match:
-                    res["status"] = f"Finished ({grade_match.group(1)})"
-                else:
-                    res["status"] = "Finished"
-            elif "re-attempt" in text.lower():
+            if info["has_in_progress_attempt"]:
+                res["status"] = "In progress"
+            elif finished:
                 res["status"] = "Finished"
-            elif soup.find("button", string=re.compile(r"Attempt quiz", re.IGNORECASE)):
-                res["status"] = "Attempt quiz"
-            elif is_past:
-                res["status"] = "Closed"
+            elif info["start_button_text"]:
+                res["status"] = info["start_button_text"]
 
         elif mod == "assign":
             sub_table = soup.find("table", class_="generaltable")
@@ -146,8 +148,10 @@ def _enrich_single_event(client, ev, is_past):
                 t_str = sub_table.get_text()
                 if "Submitted for grading" in t_str:
                     res["status"] = "Submitted (Graded)" if "Graded" in t_str else "Submitted"
-                elif "No submission" in t_str or "No submissions have been made yet" in t_str:
+                elif re.search(r"No submission|Nothing has been submitted", t_str):
                     res["status"] = "No submission"
+                elif "Draft (not submitted)" in t_str:
+                    res["status"] = "Draft (not submitted)"
                 else:
                     res["status"] = "In progress"
             elif is_past:
@@ -159,9 +163,13 @@ def _enrich_single_event(client, ev, is_past):
             res["submission_state"] = state["submission_state"]
             res["opened_date"] = _format_moodle_date(state["dates"]["opened"])
             res["opens_date"] = _format_moodle_date(state["dates"]["opens"])
+            dates = {key: res[key] for key in ("opened_date", "opens_date")}
+            cache.put(("opened", _cmid(url)), dates, STATIC_TTL)
 
     except SessionExpired:
         raise
+    except ToolError as exc:
+        res["status"] = str(exc)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         # Optional enrichment can fail independently of the main result.
         pass
@@ -198,18 +206,21 @@ def _enrich_undated_assignment(client, item):
     return item
 
 
-def _fetch_undated_course_assignments(client, course, include_all):
+def _read_course_index(client, course, include_all):
+    """Return the course's undated assignments and the live status of all its assignments."""
     cid = course["id"]
     undated = []
+    statuses = {}
+    has_undated = False
     try:
         r = client.get(f"/mod/assign/index.php?id={cid}", timeout=10)
         soup = BeautifulSoup(r.text, "html.parser")
-        table = soup.find("table", class_="generaltable")
-        if not table:
-            return undated
+        table = soup.select_one("#region-main table.generaltable") or soup.find(
+            "table", class_="generaltable"
+        )
 
         cur_section = ""
-        for row in table.find_all("tr")[1:]:
+        for row in table.find_all("tr")[1:] if table else []:
             cols = [td.get_text(strip=True) for td in row.find_all("td")]
             if len(cols) < 4:
                 continue
@@ -231,15 +242,17 @@ def _fetch_undated_course_assignments(client, course, include_all):
             if sec:
                 cur_section = sec
 
+            a_tag = row.find("a", href=True)
+            if a_tag:
+                statuses[_cmid(a_tag["href"])] = sub if sub != "-" else "No submission"
+
             # Check if assignment has no due date
             if due == "-":
+                has_undated = True
                 is_submitted = "Submitted" in sub
                 if include_all or not is_submitted:
-                    a_tag = row.find("a")
                     link = (
-                        a_tag["href"]
-                        if a_tag and "href" in a_tag.attrs
-                        else f"https://{LMS_DOMAIN}/course/view.php?id={cid}"
+                        a_tag["href"] if a_tag else f"https://{LMS_DOMAIN}/course/view.php?id={cid}"
                     )
                     undated.append(
                         {
@@ -254,24 +267,67 @@ def _fetch_undated_course_assignments(client, course, include_all):
                             "url": link,
                         }
                     )
+        key = ("all dated", cid)
+        cache.put(key, None if has_undated else frozenset(statuses), STATIC_TTL)
     except SessionExpired:
         raise
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         # Optional enrichment can fail independently of the main result.
         pass
-    return undated
+    return undated, statuses
 
 
-def get_timeline(client, days=7, past=0, include_all=False):
+def _course_indexes(client, raw_courses, states, include_all):
+    """Read each course's assignment index, except where every visible assignment is known to be dated."""
+
+    def needs_reading(course):
+        known = cache.get(("all dated", course["id"]))
+        visible = _visible_assignments(states.get(course["id"]))
+        return known is None or visible is None or not visible <= known
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        pages = list(
+            pool.map(
+                lambda c: _read_course_index(client, c, include_all),
+                filter(needs_reading, raw_courses),
+            )
+        )
+    undated = [item for page, _ in pages for item in page]
+    statuses = {cmid: status for _, page in pages for cmid, status in page.items()}
+    return undated, statuses
+
+
+def get_timeline(client, days=7, past=0, include_all=False, refresh=False):
     now = int(time.time())
     future_limit = now + max(days, 0) * 86400
     past_limit = now - max(past, 0) * 86400 if past > 0 else now
 
-    # 1. Fetch future action events
-    future_raw = _fetch_action_events(client, now, future_limit)
+    # 1. LMS answers one request per session at a time, so ask for everything it can batch.
+    if refresh:
+        cache.forget("all dated", "opened")
+    dated_courses = cache.ids("all dated")
+    month_calls = _month_calls(past_limit, now) if past > 0 else []
+    first_events, courses_data, *optional = client.call_ajax_batch(
+        [
+            _action_events_call(now, future_limit),
+            (
+                "core_course_get_enrolled_courses_by_timeline_classification",
+                {"classification": "all", "limit": 0},
+            ),
+            *month_calls,
+            *(("core_courseformat_get_state", {"courseid": cid}) for cid in dated_courses),
+        ]
+    )
+    for required in (first_events, courses_data):
+        if isinstance(required, RuntimeError):
+            raise required
+    states = dict(zip(dated_courses, optional[len(month_calls) :], strict=True))
+    raw_courses = (courses_data or {}).get("courses", [])
+    undated_events, index_statuses = _course_indexes(client, raw_courses, states, include_all)
 
-    # 2. Fetch past monthly events if past > 0
-    past_raw = _fetch_monthly_events(client, past_limit, now) if past > 0 else []
+    # 2. Split upcoming and past events
+    future_raw = _fetch_more_action_events(client, first_events, now, future_limit)
+    past_raw = _past_events(optional[: len(month_calls)], past_limit, now)
 
     # 3. Group and prioritize dated events by (modulename, instance)
     # Prioritizes true deadlines (due, close) over action reminders (expectcompletionon)
@@ -323,7 +379,13 @@ def get_timeline(client, days=7, past=0, include_all=False):
     with ThreadPoolExecutor(max_workers=8) as pool:
         enriched_results = list(
             pool.map(
-                lambda item: (_enrich_single_event(client, item[0], item[1]), item[2], item[3]),
+                lambda item: (
+                    _enrich_single_event(
+                        client, item[0], item[1], index_statuses.get(_cmid(item[0].get("url")))
+                    ),
+                    item[2],
+                    item[3],
+                ),
                 dated_items,
             )
         )
@@ -369,23 +431,7 @@ def get_timeline(client, days=7, past=0, include_all=False):
     # Sort dated events chronologically
     dated_events.sort(key=lambda x: x["due_timestamp"] or 0)
 
-    # 5. Fetch undated assignments from enrolled courses concurrently
-    courses_data = client.call_ajax(
-        "core_course_get_enrolled_courses_by_timeline_classification",
-        {"classification": "all", "limit": 0},
-    )
-    raw_courses = courses_data.get("courses", []) if courses_data else []
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        undated_nested = list(
-            pool.map(
-                lambda c: _fetch_undated_course_assignments(client, c, include_all), raw_courses
-            )
-        )
-
-    undated_events = [item for sublist in undated_nested for item in sublist]
-
-    # 6. Enrich undated assignments concurrently (can_submit / submission_state / opened date)
+    # 5. Enrich undated assignments concurrently (can_submit / submission_state / opened date)
     if undated_events:
         with ThreadPoolExecutor(max_workers=8) as pool:
             undated_events = list(

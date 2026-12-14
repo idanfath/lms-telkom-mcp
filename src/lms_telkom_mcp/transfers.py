@@ -379,20 +379,30 @@ class Transfers:
 
             def open_remote():
                 token = runtime.sessions.get()
-                client = LMSClient(token)
-                stack.enter_context(client.session)
-                try:
-                    return stack.enter_context(downloads.open_file(client, link.item))
-                except SessionExpired:
-                    runtime.sessions.invalidate(token)
-                    raise
+                for attempt in range(2):
+                    client = LMSClient(token)
+                    stack.enter_context(client.session)
+                    try:
+                        return stack.enter_context(downloads.open_file(client, link.item))
+                    except SessionExpired:
+                        if attempt:
+                            runtime.sessions.invalidate(token)
+                            raise
+                        token = runtime.sessions.get(expired=token)
+
+            def restore():
+                # Nothing was sent, so the same link may be tried again until it expires.
+                with self.lock:
+                    self.links[request.path_params["token"]] = link
 
             try:
                 upstream = await anyio.to_thread.run_sync(open_remote)
             except (LoginRequired, SessionExpired, ExamBlocked):
+                restore()
                 await _error("LMS session unavailable", 403)(scope, receive, send)
                 return
             except (downloads.AccessDenied, downloads.FileError, OSError, ValueError) as exc:
+                restore()
                 await _error(downloads.failure(exc), 502)(scope, receive, send)
                 return
             size = upstream.headers.get("Content-Length", "")

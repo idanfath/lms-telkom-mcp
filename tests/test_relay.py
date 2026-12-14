@@ -242,3 +242,76 @@ def test_failed_assignment_download_preserves_old_file(tmp_path, monkeypatch):
     assert result["status"] == "failed"
     assert "sensitive" not in str(result)
     assert path.read_bytes() == b"previous"
+
+
+def test_expired_session_renews_and_failed_link_survives(monkeypatch):
+    links = transfers.Transfers("https://files.example.org")
+    sessions = Mock()
+    sessions.get.side_effect = lambda expired=None: "fresh" if expired else "stale"
+    monkeypatch.setattr(transfers.runtime, "sessions", sessions)
+    broken = True
+
+    def send(adapter, request, **kwargs):
+        if broken or "stale" in request.headers["Cookie"]:
+            return response(request, 303, Location=f"https://{LMS_DOMAIN}/login/index.php")
+        return response(request, 200, b"image", **{"Content-Type": "image/png"})
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send, raising=False)
+    url = links.stream_link({"name": "a.png", "url": "/pluginfile.php/1/a.png"})["url"]
+    with TestClient(links.app) as http:
+        assert http.get(url).status_code == 403
+        sessions.invalidate.assert_called_once_with("fresh")
+        broken = False
+        assert http.get(url).content == b"image"
+        assert http.get(url).status_code == 404
+
+
+def test_section_images_stay_visible_and_downloadable(monkeypatch, tmp_path):
+    intro = "/pluginfile.php/5/mod_forum/intro/image%20%282%29.png"
+
+    def send(adapter, request, **kwargs):
+        if "pluginfile.php" in request.url:
+            return response(request, 200, b"png", **{"Content-Type": "image/png"})
+        return response(
+            request,
+            200,
+            f"""<section id="region-main"><li class="section" data-for="section" data-id="9" data-number="1">
+        <div class="summarytext"><a href="/pluginfile.php/5/course/section/9/a.pdf">a.pdf</a></div>
+        <ul data-for="cmlist"><li id="module-44" class="activity modtype_forum" data-id="44">
+        <div class="activity-altcontent"><img src="/theme/image.php/remui/forum/1/monologo"><p>Penilaian</p>
+        <img alt="Bobot" src="{intro}"><p>Distribusi</p><img src="https://example.org/x.png">
+        </div></li></ul></li></section>""".encode(),
+        )
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send, raising=False)
+    sec = asyncio.run(server.lms_get_section(9))["sections"][0]
+    assert sec["activities"][0]["description"] == (
+        "Penilaian\n[image: image (2).png]\nDistribusi\n[image: x.png]"
+    )
+    assert [(i["name"], i.get("external", False)) for i in sec["images"]] == [
+        ("image (2).png", False),
+        ("x.png", True),
+    ]
+    everything = asyncio.run(server.lms_download_course_files(section_id=9, download_all=True))
+    assert everything["count"] == 1 and everything["images_not_included"] == 1
+    asyncio.run(server.lms_download_course_files(section_id=9, files=["image (2).png"]))
+    assert (tmp_path / "image (2).png").read_bytes() == b"png"
+
+
+def test_assignment_images(monkeypatch, tmp_path):
+    def send(adapter, request, **kwargs):
+        if "pluginfile.php" in request.url:
+            return response(request, 200, request.url.encode(), **{"Content-Type": "image/png"})
+        return response(
+            request,
+            200,
+            b"""<section id="region-main"><div id="intro"><p>Look</p>
+        <img src="/pluginfile.php/7/mod_assign/intro/a.png"></div>
+        <a href="/pluginfile.php/7/mod_assign/introattachment/0/a.png">a.png</a></section>""",
+        )
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send, raising=False)
+    assert asyncio.run(server.lms_get_assignment(7))["instructions"] == "Look\n[image: a.png]"
+    asyncio.run(server.lms_download_assignment_files(7, download_all=True))
+    assert b"introattachment" in (tmp_path / "a.png").read_bytes()
+    assert b"/intro/" in (tmp_path / "image_a.png").read_bytes()

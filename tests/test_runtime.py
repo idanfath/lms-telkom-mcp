@@ -29,7 +29,7 @@ def test_stdio_discovery_without_token():
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
             await session.initialize()
             tools = (await session.list_tools()).tools
-            assert len(tools) == 17
+            assert len(tools) == 23
             assert all("token" not in t.inputSchema["properties"] for t in tools)
             result = await session.call_tool("lms_list_courses", {})
             assert result.isError
@@ -67,7 +67,7 @@ def test_http_serves_several_clients_on_loopback():
                 break
             except OSError:
                 time.sleep(0.1)
-        assert asyncio.run(check()) == [17, 17]
+        assert asyncio.run(check()) == [23, 23]
         # A gateway may send a session ID from before a restart.
         stale = httpx.post(
             f"http://127.0.0.1:{port}/mcp",
@@ -102,7 +102,7 @@ def test_redaction_and_client_lifetime(monkeypatch):
     close = Mock()
     monkeypatch.setattr(requests.Session, "close", close)
 
-    def load(lms):
+    def load(lms, **kwargs):
         assert lms.session.cookies["MoodleSession"] == "offline-session"
         return [{"url": "/?sesskey=abc", "sesskey": "abc", "title": "offline-session"}]
 

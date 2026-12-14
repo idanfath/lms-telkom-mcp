@@ -1,6 +1,8 @@
 from pathlib import Path
 
 LMS_DOMAIN = "lms.telkomuniversity.ac.id"
+# Moodle redirects some files to this signed object storage. It needs no session.
+STORAGE_HOST = "lmstest.telkomuniversity.ac.id"
 LMS_CHECK_URL = f"https://{LMS_DOMAIN}/my/"
 LMS_OIDC_URL = f"https://{LMS_DOMAIN}/auth/oidc/?source=loginpage"
 CACHE_DIR = Path.home() / ".cache" / "lms-telkom-mcp"

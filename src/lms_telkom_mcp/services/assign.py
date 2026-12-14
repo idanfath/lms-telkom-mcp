@@ -5,10 +5,15 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-from ..core.content import content
+from ..core import cache
+from ..core.config import LMS_DOMAIN
+from ..core.content import content, images, mark_images, open_activity
 from ..core.output import atomic_download
 from ..core.responses import SessionExpired
 from . import downloads
+
+# Uploads read the limits again, so an old value can't let a wrong file through.
+LIMITS_TTL = 3 * cache.HOUR
 
 
 def _has_action_button(soup, pattern):
@@ -65,14 +70,36 @@ def parse_assign_page_state(soup):
     }
 
 
-def get_assign_info(client, cmid, format="parsed"):
+def _parse_feedback(main_region):
+    """Read the lecturer's grade, comments and returned files. None until there is any."""
+    rows = main_region.select(".feedbacktable tr")
+    result = {"grade": None, "graded_on": None, "graded_by": None, "comments": None, "files": []}
+    keys = {
+        "Grade": "grade",
+        "Graded on": "graded_on",
+        "Graded by": "graded_by",
+        "Feedback comments": "comments",
+    }
+    for row in rows:
+        th, td = row.find("th"), row.find("td")
+        if not th or not td:
+            continue
+        for link in td.select('a[href*="/pluginfile.php/"]'):
+            result["files"].append({"name": link.get_text(" ", strip=True), "url": link["href"]})
+        if key := keys.get(th.get_text(" ", strip=True)):
+            # Long comments appear twice: shortened, then in full. Avatars hold initials.
+            cell = BeautifulSoup(str(td.select_one(".hidefull") or td), "html.parser")
+            for extra in cell.select(".userinitials, noscript"):
+                extra.decompose()
+            mark_images(cell)
+            result[key] = cell.get_text("\n" if key == "comments" else " ", strip=True) or None
+    return result if rows else None
+
+
+def get_assign_info(client, cmid, format="parsed", refresh=False):
     """Fetch assignment details, instructions, files, due date, and submission status."""
     url = f"/mod/assign/view.php?id={cmid}"
-    r = client.get(url)
-    if r.status_code != 200:
-        raise RuntimeError(f"Failed to fetch assignment {cmid} (HTTP {r.status_code})")
-
-    soup = BeautifulSoup(r.text, "html.parser")
+    _, soup = open_activity(client, url, f"Assignment {cmid}")
 
     # 1. Title & Course info
     page_title = soup.title.string.strip() if soup.title else f"Assignment {cmid}"
@@ -89,7 +116,9 @@ def get_assign_info(client, cmid, format="parsed"):
         or main_region.find("div", class_="activity-description")
         or main_region.find("div", class_="generalbox")
     )
-    intro_text = intro_div.get_text("\n", strip=True) if intro_div else ""
+    marked = BeautifulSoup(str(intro_div or ""), "html.parser")
+    mark_images(marked)
+    intro_text = marked.get_text("\n", strip=True)
 
     # 3. Teacher Task Attachments (Prompt files)
     intro_attachments = []
@@ -108,7 +137,9 @@ def get_assign_info(client, cmid, format="parsed"):
     dates_info = page_state["dates"]
 
     # 5. Submission Status Table
-    sub_table = main_region.find("table", class_="generaltable")
+    sub_table = main_region.select_one(".submissionstatustable table") or main_region.find(
+        "table", class_="generaltable"
+    )
     table_data = {}
     submission_files = []
 
@@ -156,7 +187,10 @@ def get_assign_info(client, cmid, format="parsed"):
 
     # 8. Fetch file limits if can_submit or can_edit
     limits = {"maxbytes": None, "maxbytes_str": None, "maxfiles": None, "accepted_types": []}
-    if can_submit or can_edit:
+    known = None if refresh else cache.get(("limits", cmid))
+    if (can_submit or can_edit) and known:
+        limits = known
+    elif can_submit or can_edit:
         try:
             r_edit = client.get(f"/mod/assign/view.php?id={cmid}&action=editsubmission")
             m_opts = re.search(r"M\.form_filemanager\.init\(Y,\s*({.+?})\);", r_edit.text)
@@ -173,6 +207,7 @@ def get_assign_info(client, cmid, format="parsed"):
                     )
                 limits["maxfiles"] = int(opts.get("maxfiles", 20))
                 limits["accepted_types"] = opts.get("accepted_types", [])
+                cache.put(("limits", cmid), limits, LIMITS_TTL)
         except SessionExpired:
             raise
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
@@ -183,6 +218,7 @@ def get_assign_info(client, cmid, format="parsed"):
         "cmid": cmid,
         "title": title,
         **content("instructions", intro_text, intro_div, format),
+        "images": images(intro_div, f"https://{LMS_DOMAIN}{url}"),
         "intro_attachments": intro_attachments,
         "dates": {
             "opens": dates_info.get("opens") or "-",
@@ -195,12 +231,15 @@ def get_assign_info(client, cmid, format="parsed"):
             "status": table_data.get("Submission status", "Unknown"),
             "grading_status": table_data.get("Grading status", "Unknown"),
             "last_modified": table_data.get("Last modified", "-"),
+            "online_text": table_data.get("Online text"),
+            "group": table_data.get("Group"),
             "files": submission_files,
             "can_submit": can_submit,
             "can_edit": can_edit,
             "can_cancel": can_cancel,
             "submission_state": submission_state,
         },
+        "feedback": _parse_feedback(main_region),
         "limits": limits,
         "comment_info": comment_info,
     }

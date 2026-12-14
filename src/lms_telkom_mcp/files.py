@@ -70,7 +70,18 @@ def download_assignment(
     stream_link=None,
 ) -> Result:
     info = assign.get_assign_info(lms, cmid)
-    items = info["intro_attachments"] if source == "task" else info["submission"]["files"]
+    if source == "task":
+        items = list(info["intro_attachments"])
+        names = {item["name"] for item in items}
+        for image in info.get("images", []):
+            if not image.get("external"):
+                name = image["name"]
+                while name in names:
+                    name = "image_" + name
+                names.add(name)
+                items.append({"name": name, "url": image["url"]})
+    else:
+        items = info["submission"]["files"]
     # Validate the exact objects passed to the shared downloader.
     for item in items:
         name = item["name"]

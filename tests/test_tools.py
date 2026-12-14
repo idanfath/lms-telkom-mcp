@@ -36,6 +36,10 @@ def test_tool_catalog():
         "get_quiz_info",
         "list_notifications",
         "get_notification",
+        "get_exam_schedule",
+        "get_page",
+        "get_forum",
+        "get_forum_topic",
     }
     writes = {
         "download_course_files",
@@ -46,6 +50,8 @@ def test_tool_catalog():
         "cancel_assignment",
         "add_comment",
         "delete_comment",
+        "add_exam",
+        "download_files",
     }
     tools = asyncio.run(mcp.list_tools())
     assert {tool.name for tool in tools} == {f"lms_{name}" for name in reads | writes}
@@ -79,12 +85,17 @@ def test_list_courses():
             {"course_id": 21, "section_filter": 8},
         ),
         ("get_section", course.get_section_by_id, {"section_id": 8}, {"section_id": 8}),
-        ("get_timeline", timeline.get_timeline, {}, {"days": 7, "past": 0, "include_all": False}),
         (
             "get_timeline",
             timeline.get_timeline,
-            {"days": 3, "past": 1, "include_all": True},
-            {"days": 3, "past": 1, "include_all": True},
+            {},
+            {"days": 7, "past": 0, "include_all": False, "refresh": False},
+        ),
+        (
+            "get_timeline",
+            timeline.get_timeline,
+            {"days": 3, "past": 1, "include_all": True, "refresh": True},
+            {"days": 3, "past": 1, "include_all": True, "refresh": True},
         ),
         ("get_assignment", assign.get_assign_info, {"cmid": 90}, {"cmid": 90}),
         ("cancel_assignment", assign.cancel_assignment, {"cmid": 90}, {"cmid": 90}),

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
+from ..core import cache, pages
 from ..core.client import (
     assert_authenticated_lms_response,
     extract_filename_from_url,
@@ -13,10 +14,13 @@ from ..core.client import (
     safe_resolve_target_path,
 )
 from ..core.config import LMS_DOMAIN
-from ..core.content import content
+from ..core.content import content, images, mark_images
 from ..core.output import atomic_download
 from ..core.responses import AccessDenied
 from . import downloads
+
+# Section pages and file lists. Deadlines come from the timeline, which is live.
+SECTION_TTL = cache.HOUR // 2
 
 
 def _is_sharepoint_file_url(url):
@@ -48,6 +52,7 @@ def _clean_node_text(node, separator=" "):
     for hidden in clone.select(".accesshide, .sr-only, script, style"):
         hidden.decompose()
     if separator == "\n":
+        mark_images(clone)
         for br in clone.find_all("br"):
             br.replace_with("\n")
         raw = clone.get_text("\n", strip=True)
@@ -307,6 +312,9 @@ def _parse_sections_internal(html_text, course_id, base_url=None, format="parsed
         seen_file_urls = set()
         external_links = []
         seen_ext_urls = set()
+        section_images = [
+            image | {"source": "summary"} for image in images(summary_div, effective_base)
+        ]
 
         _extract_links_from_html_block(
             summary_div,
@@ -433,6 +441,10 @@ def _parse_sections_internal(html_text, course_id, base_url=None, format="parsed
                     }
                 )
 
+            section_images += [
+                image | {"source": modtype, "cmid": cmid}
+                for image in images(alt_content, effective_base)
+            ]
             dates = _parse_activity_dates_box(act_li)
 
             activities.append(
@@ -459,6 +471,7 @@ def _parse_sections_internal(html_text, course_id, base_url=None, format="parsed
             **content("summary_text", summary_text, summary_div, format),
             "summary_files": summary_files,
             "external_links": external_links,
+            "images": section_images,
             "activities": activities,
         }
         sections.append(sec_dict)
@@ -488,10 +501,10 @@ def parse_course_sections_html(html_text, course_id=None, base_url=None):
     return result
 
 
-def get_section_by_id(client, section_id, format="parsed"):
+def get_section_by_id(client, section_id, format="parsed", refresh=False):
     """Fetch a single section directly via GET /course/section.php?id={section_id} without requiring course_id."""
     sid = int(section_id)
-    r = client.get(f"/course/section.php?id={sid}")
+    r = pages.get(client, f"/course/section.php?id={sid}", SECTION_TTL, refresh)
     assert_authenticated_lms_response(r)
     if r.status_code != 200:
         raise RuntimeError(f"Failed to fetch section {sid} (HTTP {r.status_code})")
@@ -504,7 +517,7 @@ def get_section_by_id(client, section_id, format="parsed"):
     return parsed
 
 
-def get_course_sections(client, course_id, section_filter=None, format="parsed"):
+def get_course_sections(client, course_id, section_filter=None, format="parsed", refresh=False):
     """
     Fetch course sections and activities.
     If section_filter is provided, matches section['id'] == int(sec_id) first,
@@ -512,7 +525,7 @@ def get_course_sections(client, course_id, section_filter=None, format="parsed")
     Hydrates sections via GET /course/section.php?id={sid} when course/view.php omits inline cmlist.
     """
     cid = int(course_id)
-    r = client.get(f"/course/view.php?id={cid}")
+    r = pages.get(client, f"/course/view.php?id={cid}", SECTION_TTL, refresh)
     assert_authenticated_lms_response(r)
     if r.status_code != 200:
         raise RuntimeError(f"Failed to fetch course {cid} (HTTP {r.status_code})")
@@ -544,7 +557,7 @@ def get_course_sections(client, course_id, section_filter=None, format="parsed")
         ):
             view_name = sec.get("name")
             try:
-                r_sec = client.get(f"/course/section.php?id={sid}")
+                r_sec = pages.get(client, f"/course/section.php?id={sid}", SECTION_TTL, refresh)
                 assert_authenticated_lms_response(r_sec)
                 if r_sec.status_code != 200:
                     raise downloads.FileError(f"HTTP {r_sec.status_code}")
@@ -684,7 +697,18 @@ def _probe_folder_files(client, cmid, activity_name):
     return found
 
 
-def discover_course_files(client, course_id=None, section_filter=None, errors=None):
+def _probe(kind, find, client, cmid, name, refresh):
+    """Remember where an activity's files are. Opening each activity is the slow part of listing."""
+    key = (kind, cmid)
+    if not refresh and (known := cache.get(key)) is not None:
+        return known
+    found = find(client, cmid, name)
+    if found:
+        cache.put(key, found, SECTION_TTL)
+    return found
+
+
+def discover_course_files(client, course_id=None, section_filter=None, errors=None, refresh=False):
     """
     Discover downloadable LMS files (and SharePoint single-file links) across matched course sections.
     Filters sections FIRST before probing mod/resource or mod/folder endpoints.
@@ -692,9 +716,11 @@ def discover_course_files(client, course_id=None, section_filter=None, errors=No
     if course_id is None:
         if section_filter is None:
             raise ValueError("Provide either course_id or section_filter.")
-        course_data = get_section_by_id(client, section_filter)
+        course_data = get_section_by_id(client, section_filter, refresh=refresh)
     else:
-        course_data = get_course_sections(client, course_id, section_filter=section_filter)
+        course_data = get_course_sections(
+            client, course_id, section_filter=section_filter, refresh=refresh
+        )
 
     if errors is None:
         errors = []
@@ -719,6 +745,23 @@ def discover_course_files(client, course_id=None, section_filter=None, errors=No
                     "url": f_url,
                     "source": sf.get("source", "summary"),
                     "cmid": sf.get("cmid"),
+                    "section_id": sec_id,
+                    "section_number": sec_num,
+                    "section_name": sec_name,
+                }
+            )
+
+        for image in sec.get("images", []):
+            if image.get("external") or image["url"] in seen_urls:
+                continue
+            seen_urls.add(image["url"])
+            discovered.append(
+                {
+                    "name": image["name"],
+                    "activity_name": image.get("alt") or image["name"],
+                    "url": image["url"],
+                    "source": "image",
+                    "cmid": image.get("cmid"),
                     "section_id": sec_id,
                     "section_number": sec_num,
                     "section_name": sec_name,
@@ -753,7 +796,9 @@ def discover_course_files(client, course_id=None, section_filter=None, errors=No
 
             if modtype == "resource":
                 try:
-                    res_item = _probe_resource_file(client, cmid, act_name)
+                    res_item = _probe(
+                        "resource", _probe_resource_file, client, cmid, act_name, refresh
+                    )
                 except (AccessDenied, OSError, ValueError, downloads.FileError) as exc:
                     errors.append(
                         {"cmid": cmid, "section_id": sec_id, "reason": downloads.failure(exc)}
@@ -776,7 +821,9 @@ def discover_course_files(client, course_id=None, section_filter=None, errors=No
 
             elif modtype == "folder":
                 try:
-                    folder_items = _probe_folder_files(client, cmid, act_name)
+                    folder_items = _probe(
+                        "folder", _probe_folder_files, client, cmid, act_name, refresh
+                    )
                 except (AccessDenied, OSError, ValueError, downloads.FileError) as exc:
                     errors.append(
                         {"cmid": cmid, "section_id": sec_id, "reason": downloads.failure(exc)}
@@ -811,6 +858,7 @@ def download_course_files(
     out_dir=".",
     sharepoint_opener=downloads.sharepoint,
     stream_link=None,
+    refresh=False,
 ):
     """
     List or download course files (LMS pluginfile.php + Telkom SharePoint file links).
@@ -824,7 +872,9 @@ def download_course_files(
         raise ValueError("Choose download_all or files.")
 
     errors = []
-    items = discover_course_files(client, cid, section_filter=section_filter, errors=errors)
+    items = discover_course_files(
+        client, cid, section_filter=section_filter, errors=errors, refresh=refresh
+    )
     if cid is None and items:
         cid = items[0].get("course_id")
 
@@ -851,7 +901,8 @@ def download_course_files(
         }
 
     if download_all:
-        targets = items
+        # Section banners would bury the materials. Images stay selectable by name.
+        targets = [it for it in items if it.get("source") != "image"]
     else:
         wanted = {name.lower() for name in filter_list}
         targets = [
@@ -918,6 +969,8 @@ def download_course_files(
 
     result = downloads.batch(targets, save_file, stream_link, errors)
     result["course_id"] = cid
+    if download_all and (skipped := len(items) - len(targets)):
+        result["images_not_included"] = skipped
     if not stream_link:
         result["target_dir"] = str(out_path)
     return result
