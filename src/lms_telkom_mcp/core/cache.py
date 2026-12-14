@@ -52,6 +52,11 @@ def clear():
         _owner = None
 
 
+def owner():
+    with _lock:
+        return _owner
+
+
 def set_owner(user):
     """Start empty when the signed-in LMS account changes."""
     global _owner

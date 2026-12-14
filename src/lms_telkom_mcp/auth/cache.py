@@ -16,9 +16,9 @@ def valid_token(value: str) -> bool:
 
 
 class SessionCache:
-    def __init__(self, root: Path = CACHE_DIR):
+    def __init__(self, root: Path = CACHE_DIR, name: str = "session"):
         self.root = root
-        self.path = root / "session"
+        self.path = root / name
 
     def lock(self) -> FileLock:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
