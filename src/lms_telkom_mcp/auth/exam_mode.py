@@ -3,7 +3,7 @@
 import json
 import os
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -39,6 +39,7 @@ class Block:
 CONFIG_INVALID = Block("EXAM_CONFIG_INVALID", "Check exam_mode in the private config.")
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 MAX_EXAM = timedelta(hours=24)
+MAX_REPEAT = timedelta(days=366)
 
 
 class ExamBlocked(RuntimeError):
@@ -93,8 +94,8 @@ def describe() -> dict:
     }
 
 
-def add_exam(name: str, start: str, end: str) -> dict:
-    """Append one exam. Nothing here can shorten or remove existing protection."""
+def add_exam(name: str, start: str, end: str, repeat_weekly_until: str | None = None) -> dict:
+    """Append one exam, or one per week. Nothing here can shorten or remove existing protection."""
     path = Path(oidc.CONFIG_PATH).resolve()
     with FileLock(path.with_name("config.lock"), timeout=10):
         config, schedule = _load()
@@ -105,10 +106,21 @@ def add_exam(name: str, start: str, end: str) -> dict:
             raise ValueError("An exam can last 24 hours at most. Add each session separately.")
         if ends <= datetime.now(zone):
             raise ValueError("The exam has already ended. Check the date.")
-        exam.start, exam.end = (value.strftime(TIME_FORMAT) for value in (begins, ends))
-        if exam in schedule.schedules:
+        last = date.fromisoformat(repeat_weekly_until) if repeat_weekly_until else begins.date()
+        if not begins.date() <= last <= begins.date() + MAX_REPEAT:
+            raise ValueError("The repeat must end within a year after the first date.")
+        added = []
+        while begins.date() <= last:
+            exam = Exam(
+                name=name, start=begins.strftime(TIME_FORMAT), end=ends.strftime(TIME_FORMAT)
+            )
+            if exam not in schedule.schedules:
+                added.append(exam.model_dump())
+            # Aware datetimes in one zone keep their wall-clock time when days are added.
+            begins, ends = begins + timedelta(weeks=1), ends + timedelta(weeks=1)
+        if not added:
             return {"status": "already_scheduled", **describe()}
-        config["exam_mode"]["schedules"].append(exam.model_dump())
+        config["exam_mode"]["schedules"] += added
         # The file can hold a Microsoft session: keep it 0600 and never leave it half written.
         with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
             try:

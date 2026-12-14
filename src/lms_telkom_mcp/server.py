@@ -392,12 +392,21 @@ async def lms_add_exam(
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)],
     start: ExamTime,
     end: ExamTime,
+    repeat_weekly_until: Annotated[
+        str | None,
+        Field(
+            pattern=r"^\d{4}-\d{2}-\d{2}$",
+            description="Last possible date, YYYY-MM-DD. Repeats the exam weekly on the same weekday and time.",
+        ),
+    ] = None,
 ) -> Result:
-    """Add one exam to Exam Mode, which stops sign-ins and sync around it so the exam browser stays logged in.
+    """Add an exam or weekly lab session to Exam Mode, which stops sign-ins and sync around it so the exam browser stays logged in.
     Confirm name, date and times with the user first. Exams cannot be changed or removed through MCP, only in the server's config file.
     """
     try:
-        return await anyio.to_thread.run_sync(exam_mode.add_exam, name, start, end)
+        return await anyio.to_thread.run_sync(
+            exam_mode.add_exam, name, start, end, repeat_weekly_until
+        )
     except (OSError, Timeout):
         raise ToolError(
             "Exam not added. The server cannot write its config folder. Make it writable for this service or edit the file directly."

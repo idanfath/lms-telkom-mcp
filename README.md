@@ -120,7 +120,7 @@ pairing, and how to revoke a device.
 | `lms_list_notifications`, `lms_get_notification` | Search and read notifications. `next_offset` continues the list |
 | **Exam Mode** | |
 | `lms_get_exam_schedule` | Show scheduled exams and whether protection is active |
-| `lms_add_exam` | Add an exam. Removing or changing one needs the config file |
+| `lms_add_exam` | Add an exam, once or weekly until a date. Removing or changing one needs the config file |
 | **File transfers** | |
 | `lms_create_upload_link` | Stream a file to a Moodle draft or stage it on the server |
 
@@ -251,7 +251,8 @@ Keep `estsauthpersistent` in the same file if you set it there. You need this
 file even if your Microsoft session comes from an environment variable.
 
 Or ask your assistant to add one with `lms_add_exam`. Times use the configured
-timezone, and one exam can last 24 hours at most. The service needs write access
+timezone, and one exam can last 24 hours at most. For a weekly lab, pass
+`repeat_weekly_until`. It adds one entry per week, for up to a year. The service needs write access
 to the config folder for this. Edit the file yourself to change, remove or
 disable exams. No tool can weaken the protection.
 

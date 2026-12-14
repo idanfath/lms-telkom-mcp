@@ -144,6 +144,35 @@ def test_bad_exam_changes_nothing(start, end):
     assert oidc.CONFIG_PATH.read_bytes() == before
 
 
+def test_weekly_exam_adds_one_entry_per_week():
+    lab = {"name": "Lab", "start": "2098-12-24 12:30", "end": "2098-12-24 18:30"}
+    result = add(**lab, repeat_weekly_until="2099-01-13")
+    assert [exam["start"] for exam in result["exams"]] == [
+        "2098-12-24 12:30",
+        "2098-12-31 12:30",
+        "2099-01-07 12:30",
+    ]
+    assert result["exams"][2]["end"] == "2099-01-07 18:30"
+    assert protection(datetime.fromisoformat("2099-01-07T12:20+07:00"))
+    assert not protection(datetime.fromisoformat("2099-01-08T13:00+07:00"))
+    # Extending adds only the missing weeks.
+    assert len(add(**lab, repeat_weekly_until="2099-01-14")["exams"]) == 4
+    assert add(**lab, repeat_weekly_until="2099-01-14")["status"] == "already_scheduled"
+
+
+@pytest.mark.parametrize("until", ["2098-12-23", "2101-01-01", "2099-02-30", "soon"])
+def test_bad_repeat_changes_nothing(until):
+    before = oidc.CONFIG_PATH.read_bytes()
+    with pytest.raises(ToolError):
+        add(
+            name="Lab",
+            start="2098-12-24 12:30",
+            end="2098-12-24 18:30",
+            repeat_weekly_until=until,
+        )
+    assert oidc.CONFIG_PATH.read_bytes() == before
+
+
 @pytest.mark.parametrize("content", ["{}", "broken", "null", None])
 def test_add_exam_rejects_broken_config(content):
     if content is None:
