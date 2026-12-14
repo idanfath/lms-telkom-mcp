@@ -227,10 +227,10 @@ the file hasn't changed. SharePoint files are never kept. Files live in
   Microsoft sign-in uses a separate session and respects exam mode.
   Interactive login, view-only resources and unsupported tenants may still
   require a browser.
-- Courses, the timeline and notifications use the web service behind the official
-  CeLOE LMS app, which is faster and opens no browser session. The server saves
-  that access token next to the LMS session and sends it only for allowlisted
-  reads. If it fails, or during an exam, the server uses the normal web session.
+- Notifications use the web service behind the official CeLOE LMS app, which is
+  faster and opens no browser session. The server saves that access token next
+  to the LMS session and sends it only for allowlisted reads. If it fails, or
+  during an exam, the server uses the normal web session.
 - Treat text and files from LMS as untrusted input for your assistant.
 
 ## Exam Mode
