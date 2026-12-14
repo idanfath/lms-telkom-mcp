@@ -1,16 +1,11 @@
-import logging
 from concurrent.futures import ThreadPoolExecutor
 
-import requests
 from bs4 import BeautifulSoup
 
-from ..auth.exam_mode import protection
-from ..core import cache, mobile
+from ..core import cache
 from ..core.config import LMS_DOMAIN
-from ..core.mobile import MobileError
 from ..core.responses import SessionExpired
 
-log = logging.getLogger(__name__)
 LECTURERS_TTL = 3 * cache.DAY
 
 
@@ -36,7 +31,18 @@ def fetch_lecturers_for_course(client, course_id, refresh=False):
         return course_id, []
 
 
-def _format_courses(raw_courses, lecturer_results):
+def get_enrolled_courses(client, limit=48, refresh=False):
+    data = client.call_ajax(
+        "core_course_get_enrolled_courses_by_timeline_classification",
+        {"offset": 0, "limit": limit, "classification": "all", "sort": "fullname"},
+    )
+    raw_courses = data.get("courses", []) if data else []
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        lecturer_results = dict(
+            pool.map(lambda c: fetch_lecturers_for_course(client, c["id"], refresh), raw_courses)
+        )
+
     course_list = []
     for c in raw_courses:
         cid = c["id"]
@@ -52,70 +58,3 @@ def _format_courses(raw_courses, lecturer_results):
             }
         )
     return course_list
-
-
-def _get_enrolled_courses_api(client, limit=48, refresh=False):
-    data = mobile.call(
-        client,
-        "core_course_get_enrolled_courses_by_timeline_classification",
-        {"offset": 0, "limit": limit, "classification": "all", "sort": "fullname"},
-    )
-    raw_courses = data.get("courses", []) if data else []
-
-    lecturer_results = {}
-    missing = []
-    for c in raw_courses:
-        cid = c["id"]
-        known = None if refresh else cache.get(("lecturers", cid))
-        if known is not None:
-            lecturer_results[cid] = known
-        else:
-            missing.append(cid)
-
-    if missing:
-        fields_data = mobile.call(
-            client,
-            "core_course_get_courses_by_field",
-            {"field": "ids", "value": ",".join(str(cid) for cid in missing)},
-        )
-        # Only cache courses Moodle actually answered with a contacts list;
-        # omitted or partial courses stay uncached and fall back to [].
-        for course in (fields_data or {}).get("courses", []):
-            cid = course.get("id")
-            if cid is None or "contacts" not in course:
-                continue
-            teachers = [
-                name
-                for contact in (course.get("contacts") or [])
-                if (name := (contact.get("fullname") or "").strip())
-            ]
-            lecturer_results[cid] = teachers
-            cache.put(("lecturers", cid), teachers, LECTURERS_TTL)
-
-    return _format_courses(raw_courses, lecturer_results)
-
-
-def _get_enrolled_courses_web(client, limit=48, refresh=False):
-    data = client.call_ajax(
-        "core_course_get_enrolled_courses_by_timeline_classification",
-        {"offset": 0, "limit": limit, "classification": "all", "sort": "fullname"},
-    )
-    raw_courses = data.get("courses", []) if data else []
-
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        lecturer_results = dict(
-            pool.map(lambda c: fetch_lecturers_for_course(client, c["id"], refresh), raw_courses)
-        )
-
-    return _format_courses(raw_courses, lecturer_results)
-
-
-def get_enrolled_courses(client, limit=48, refresh=False):
-    if protection() is None:
-        try:
-            return _get_enrolled_courses_api(client, limit=limit, refresh=refresh)
-        except (MobileError, requests.RequestException) as exc:
-            log.warning(
-                "Mobile API failed for courses (%s). Used the web session.", mobile.reason(exc)
-            )
-    return _get_enrolled_courses_web(client, limit=limit, refresh=refresh)
