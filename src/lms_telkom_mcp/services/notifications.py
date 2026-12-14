@@ -5,7 +5,6 @@ import re
 from bs4 import BeautifulSoup
 from mcp.server.fastmcp.exceptions import ToolError
 
-from ..core import mobile
 from .timeline import _campus_time
 
 
@@ -152,8 +151,7 @@ def _matches(n, unread_only, search, category):
 
 
 def _batch(client, offset, limit=50):
-    res = mobile.read(
-        client,
+    res = client.call_ajax(
         "message_popup_get_popup_notifications",
         {"useridto": 0, "limit": limit, "offset": offset},
     )

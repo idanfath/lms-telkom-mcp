@@ -6,7 +6,6 @@ from unittest.mock import Mock
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
-from lms_telkom_mcp.core import mobile
 from lms_telkom_mcp.core.client import redact_html_secrets
 from lms_telkom_mcp.services import assign, notifications, quiz, timeline
 
@@ -111,8 +110,7 @@ def inbox(total):
     return Mock(call_ajax=call)
 
 
-def test_notifications_hide_the_token_and_continue(monkeypatch):
-    monkeypatch.setattr(mobile, "read", lambda lms, *call: lms.call_ajax(*call))
+def test_notifications_hide_the_token_and_continue():
     lms = inbox(130)
     first = notifications.get_notifications(lms, limit=20)
     assert (first["count"], first["next_offset"], first["unread_count"]) == (20, 20, 7)

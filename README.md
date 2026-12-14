@@ -227,10 +227,6 @@ the file hasn't changed. SharePoint files are never kept. Files live in
   Microsoft sign-in uses a separate session and respects exam mode.
   Interactive login, view-only resources and unsupported tenants may still
   require a browser.
-- Notifications use the web service behind the official CeLOE LMS app, which is
-  faster and opens no browser session. The server saves that access token next
-  to the LMS session and sends it only for allowlisted reads. If it fails, or
-  during an exam, the server uses the normal web session.
 - Treat text and files from LMS as untrusted input for your assistant.
 
 ## Exam Mode
@@ -274,9 +270,6 @@ disable exams. No tool can weaken the protection.
 The server never signs in just because it started. It checks the saved session
 first, and signs in through Telkom's Microsoft login only when a tool needs it.
 The session is kept in `~/.cache/lms-telkom-mcp/session`, so it survives restarts.
-The app token is in `mobile-token` next to it and lasts about 12 weeks. Treat
-both like a password. Your phone app uses the same token, so revoking it signs
-the phone out too.
 
 If a session expires halfway through, read-only requests are retried once. If
 Microsoft rejects your session or asks for more verification, update
