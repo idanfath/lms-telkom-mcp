@@ -409,7 +409,7 @@ def test_stdio_tools_unchanged(tmp_path, public_url):
             await session.initialize()
             names = {tool.name for tool in (await session.list_tools()).tools}
             assert UPLOAD not in names
-            assert len(names) == 23
+            assert len(names) == 27
 
     asyncio.run(check())
 

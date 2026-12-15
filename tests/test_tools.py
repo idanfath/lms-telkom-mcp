@@ -40,6 +40,10 @@ def test_tool_catalog():
         "get_page",
         "get_forum",
         "get_forum_topic",
+        "get_attendance",
+        "get_attendance_detail",
+        "get_grades",
+        "get_schedule",
     }
     writes = {
         "download_course_files",

@@ -1,5 +1,6 @@
 """Structured MCP tools for the existing LMS Telkom operations."""
 
+from functools import partial
 from typing import Annotated, Literal
 
 import anyio
@@ -25,6 +26,7 @@ from .services import (
     course,
     courses,
     downloads,
+    mytelu,
     notifications,
     quiz,
     reading,
@@ -415,3 +417,70 @@ async def lms_add_exam(
         if exam_mode.protection() == exam_mode.CONFIG_INVALID:
             raise ToolError("Exam not added. Fix exam_mode in the server's config first.") from None
         raise ToolError(f"Exam not added. {exc}") from None
+
+
+async def _run_mytelu(operation, *args, **kwargs) -> Result:
+    # My Tel-U GET URLs carry the student NIM as a query parameter, so request
+    # exceptions can embed it. Never surface the raw error text to the caller.
+    try:
+        return await anyio.to_thread.run_sync(partial(operation, *args, **kwargs))
+    except mytelu.MyTeluAuthError:
+        raise ToolError(
+            "My Tel-U sign-in failed. Check mytelu_username and mytelu_password in the server's private config."
+        ) from None
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
+    except mytelu.MyTeluError:
+        raise ToolError("My Tel-U request failed. Check connectivity and try again.") from None
+    except Exception:  # noqa: BLE001
+        raise ToolError("My Tel-U operation failed. Verify inputs and try again.") from None
+
+
+MyteluTerm = Annotated[
+    str | None,
+    Field(
+        description="Academic term like '2627/1' (year code + semester 1 or 2). Omit for the current term."
+    ),
+]
+
+
+@mcp.tool(annotations=READ)
+async def lms_get_attendance(term: MyteluTerm = None) -> Result:
+    """Attendance per course from My Tel-U, the academic portal (separate from the Moodle LMS).
+    Shows hadir, total meetings, absent, percent and a below_75 flag. Only HADIR counts; izin and
+    sakit do not. The totals and the 75% flag use the portal's own counts across all session types
+    (kuliah, praktikum, responsi), so treat below_75 as a hint and read the raw numbers rather than
+    computing a remaining-absence quota. Term defaults to the current one.
+    """
+    return await _run_mytelu(mytelu.get_attendance, term=term)
+
+
+@mcp.tool(annotations=READ)
+async def lms_get_attendance_detail(course_id: PositiveInt, term: MyteluTerm = None) -> Result:
+    """Per-session attendance history for one course from My Tel-U: date, day, session type
+    (KULIAH, PRAKTIKUM, RESPONSI, ONLINE), status (HADIR, ALPA, ...), lecturer and the session topic.
+    Use the course_id from lms_get_attendance. Term defaults to the current one.
+    """
+    return await _run_mytelu(mytelu.get_attendance_detail, course_id, term=term)
+
+
+@mcp.tool(annotations=READ)
+async def lms_get_grades(term: MyteluTerm = None, include_components: bool = False) -> Result:
+    """Grades from My Tel-U: cumulative IPK, SKS and TAK, this term's IP and SKS, and each course's
+    code, name, credits and grade (null until graded). Set include_components to also fetch each
+    course's score breakdown and average, at one extra request per course. Term defaults to the current one.
+    """
+    return await _run_mytelu(mytelu.get_grades, term=term, include_components=include_components)
+
+
+@mcp.tool(annotations=READ)
+async def lms_get_schedule(
+    day: Annotated[
+        str | None,
+        Field(description="Day name SENIN..SABTU for a single day. Omit for the whole week."),
+    ] = None,
+) -> Result:
+    """Class schedule from My Tel-U: day, start and end time, room, lecturer code, class and status
+    per course. Pass a day name for one day, or omit for the whole week.
+    """
+    return await _run_mytelu(mytelu.get_schedule, day=day)
