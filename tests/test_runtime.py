@@ -29,7 +29,7 @@ def test_stdio_discovery_without_token():
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
             await session.initialize()
             tools = (await session.list_tools()).tools
-            assert len(tools) == 27
+            assert len(tools) == 31
             assert all("token" not in t.inputSchema["properties"] for t in tools)
             result = await session.call_tool("lms_list_courses", {})
             assert result.isError
@@ -67,7 +67,7 @@ def test_http_serves_several_clients_on_loopback():
                 break
             except OSError:
                 time.sleep(0.1)
-        assert asyncio.run(check()) == [27, 27]
+        assert asyncio.run(check()) == [31, 31]
         # A gateway may send a session ID from before a restart.
         stale = httpx.post(
             f"http://127.0.0.1:{port}/mcp",

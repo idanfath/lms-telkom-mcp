@@ -666,3 +666,590 @@ def test_restricted_session_blocks_off_host_requests():
         assert client.session.headers["User-Agent"] == "Dart/3.12 (dart:io)"
         with pytest.raises(ValueError):
             client.session.get("https://evil.example.com/steal")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, None),
+        ("", None),
+        ("   ", None),
+        (123, None),
+        ("uploads/img/banner.jpg", f"{mytelu.MYTELU_BASE}/uploads/img/banner.jpg"),
+        ("/uploads/img/banner.jpg", f"{mytelu.MYTELU_BASE}/uploads/img/banner.jpg"),
+        ("///assets/photo.png", f"{mytelu.MYTELU_BASE}/assets/photo.png"),
+        ("https://cdn.telkomuniversity.ac.id/a.png", "https://cdn.telkomuniversity.ac.id/a.png"),
+        ("http://media.telkomuniversity.ac.id/b.jpg", "http://media.telkomuniversity.ac.id/b.jpg"),
+    ],
+)
+def test_abs_media_normalization(raw, expected):
+    assert mytelu._abs_media(raw) == expected
+
+
+def test_get_notifications_happy_path_pagination_and_images(monkeypatch, isolated_mytelu):
+    cache_dir, _ = isolated_mytelu
+    payload = {
+        "success": True,
+        "message": "OK",
+        "data": [
+            {
+                "id": "501",
+                "title": "Pengumuman UTS",
+                "userid": "u-1",
+                "body": "Jadwal UTS telah terbit.",
+                "image": "uploads/notif/uts.png",
+                "topic": "akademik",
+                "timestamp": "2026-10-01 09:00:00",
+                "author": "BAA",
+                "authorid": "a-1",
+                "readCounter": "12",
+            },
+            {
+                "id": 502,
+                "title": "Beasiswa",
+                "userid": "u-1",
+                "body": "Pendaftaran dibuka.",
+                "image": "https://cdn.telkomuniversity.ac.id/beasiswa.jpg",
+                "topic": "kemahasiswaan",
+                "timestamp": "2026-10-02 10:30:00",
+                "author": "Kemahasiswaan",
+                "authorid": "a-2",
+                "readCounter": 3,
+            },
+            {
+                "id": 503,
+                "title": "Tanpa Gambar",
+                "userid": "u-1",
+                "body": "Info singkat.",
+                "image": "",
+                "topic": "umum",
+                "timestamp": "2026-10-03 08:00:00",
+                "author": "Admin",
+                "authorid": "a-3",
+                "readCounter": None,
+            },
+        ],
+        "metadata": {
+            "totalData": 35,
+            "currentPage": 2,
+            "dataPerPage": 15,
+            "totalPage": 3,
+        },
+    }
+
+    def router(call):
+        if call["url"].endswith("/v2/auth/login"):
+            assert "fcmToken" not in call["data"]
+            return FakeResponse(200, _login_payload(TOKEN_1))
+        if call["url"].endswith("/v2/notifications/user-list"):
+            assert call["method"] == "GET"
+            assert call["params"] == {"currentPage": "2", "pageSize": "15"}
+            assert "nim" not in call["params"]
+            assert call["headers"]["Authorization"] == f"Bearer {TOKEN_1}"
+            return FakeResponse(200, payload)
+        raise AssertionError(f"Unexpected call: {call}")
+
+    calls = _install_router(monkeypatch, router)
+    result = mytelu.get_notifications(page=2)
+
+    assert len(calls) == 2
+    assert result == {
+        "page": 2,
+        "total_pages": 3,
+        "total": 35,
+        "notifications": [
+            {
+                "id": 501,
+                "title": "Pengumuman UTS",
+                "body": "Jadwal UTS telah terbit.",
+                "topic": "akademik",
+                "timestamp": "2026-10-01 09:00:00",
+                "author": "BAA",
+                "image": f"{mytelu.MYTELU_BASE}/uploads/notif/uts.png",
+                "read_count": 12,
+            },
+            {
+                "id": 502,
+                "title": "Beasiswa",
+                "body": "Pendaftaran dibuka.",
+                "topic": "kemahasiswaan",
+                "timestamp": "2026-10-02 10:30:00",
+                "author": "Kemahasiswaan",
+                "image": "https://cdn.telkomuniversity.ac.id/beasiswa.jpg",
+                "read_count": 3,
+            },
+            {
+                "id": 503,
+                "title": "Tanpa Gambar",
+                "body": "Info singkat.",
+                "topic": "umum",
+                "timestamp": "2026-10-03 08:00:00",
+                "author": "Admin",
+                "image": None,
+                "read_count": 0,
+            },
+        ],
+    }
+    serialized = json.dumps(result)
+    cached_text = (cache_dir / "mytelu-token").read_text(encoding="ascii")
+    assert FAKE_NIK not in serialized and FAKE_NIK not in cached_text
+    assert FAKE_SSO not in serialized and FAKE_SSO not in cached_text
+    assert TOKEN_1 not in serialized
+
+
+def test_get_news_happy_path_pagination_and_images(monkeypatch, isolated_mytelu):
+    cache_dir, _ = isolated_mytelu
+    payload = {
+        "success": True,
+        "data": [
+            {
+                "id": "88",
+                "title": "Tel-U Raih Prestasi",
+                "content": "<p>Isi berita lengkap.</p>",
+                "category": "Kampus",
+                "image": "/images/news/88.jpg",
+                "author": "Humas",
+                "userid": "u-9",
+                "created_at": "2026-10-01 07:00:00",
+                "updated_at": "2026-10-01 08:00:00",
+                "totalReader": "240",
+            },
+            {
+                "id": 89,
+                "title": "Agenda Wisuda",
+                "content": "Detail wisuda.",
+                "category": "Akademik",
+                "image": "https://telkomuniversity.ac.id/img/wisuda.png",
+                "author": "BAA",
+                "userid": "u-10",
+                "created_at": "2026-10-02 09:00:00",
+                "updated_at": None,
+                "totalReader": 15,
+            },
+            {
+                "id": 90,
+                "title": "Tanpa Thumbnail",
+                "content": "Ringkas.",
+                "category": "Umum",
+                "image": None,
+                "author": "Admin",
+                "userid": "u-11",
+                "created_at": "2026-10-03 09:00:00",
+                "updated_at": "",
+                "totalReader": 0,
+            },
+        ],
+        "metadata": {
+            "totalData": "42",
+            "currentPage": "3",
+            "dataPerPage": 10,
+            "totalPage": "5",
+        },
+    }
+
+    def router(call):
+        if call["url"].endswith("/v2/auth/login"):
+            return FakeResponse(200, _login_payload(TOKEN_1))
+        if call["url"].endswith("/v2/news/list"):
+            assert call["method"] == "GET"
+            assert call["params"] == {"currentPage": "3", "pageSize": "10"}
+            assert "nim" not in call["params"]
+            return FakeResponse(200, payload)
+        raise AssertionError(f"Unexpected call: {call}")
+
+    _install_router(monkeypatch, router)
+    result = mytelu.get_news(page=3)
+
+    assert result == {
+        "page": 3,
+        "total_pages": 5,
+        "total": 42,
+        "news": [
+            {
+                "id": 88,
+                "title": "Tel-U Raih Prestasi",
+                "content": "<p>Isi berita lengkap.</p>",
+                "category": "Kampus",
+                "author": "Humas",
+                "image": f"{mytelu.MYTELU_BASE}/images/news/88.jpg",
+                "created_at": "2026-10-01 07:00:00",
+                "updated_at": "2026-10-01 08:00:00",
+                "total_reader": 240,
+            },
+            {
+                "id": 89,
+                "title": "Agenda Wisuda",
+                "content": "Detail wisuda.",
+                "category": "Akademik",
+                "author": "BAA",
+                "image": "https://telkomuniversity.ac.id/img/wisuda.png",
+                "created_at": "2026-10-02 09:00:00",
+                "updated_at": "",
+                "total_reader": 15,
+            },
+            {
+                "id": 90,
+                "title": "Tanpa Thumbnail",
+                "content": "Ringkas.",
+                "category": "Umum",
+                "author": "Admin",
+                "image": None,
+                "created_at": "2026-10-03 09:00:00",
+                "updated_at": "",
+                "total_reader": 0,
+            },
+        ],
+    }
+    serialized = json.dumps(result)
+    cached_text = (cache_dir / "mytelu-token").read_text(encoding="ascii")
+    assert FAKE_NIK not in serialized and FAKE_NIK not in cached_text
+    assert FAKE_SSO not in serialized and FAKE_SSO not in cached_text
+    assert TOKEN_1 not in serialized
+
+
+def test_get_feeds_happy_path_coercions_and_images(monkeypatch, isolated_mytelu):
+    cache_dir, _ = isolated_mytelu
+    payload = {
+        "success": True,
+        "data": [
+            {
+                "id": "301",
+                "userid": "u-55",
+                "username": "budi",
+                "fullname": "Budi Santoso",
+                "photo": "uploads/profiles/budi.jpg",
+                "content": "Halo kampus!",
+                "image": "/uploads/feeds/post1.png",
+                "created_at": "2026-10-05 14:20:00",
+                "likecount": "19",
+                "commentcount": "4",
+                "likestatus": True,
+                "pinned": 1,
+                "commentable": "0",
+            },
+            {
+                "id": 302,
+                "userid": "u-56",
+                "username": "siti",
+                "fullname": "Siti Aminah",
+                "photo": "https://cdn.telkomuniversity.ac.id/siti.png",
+                "content": "Post tanpa lampiran",
+                "image": "",
+                "created_at": "2026-10-05 15:00:00",
+                "likecount": None,
+                "commentcount": 0,
+                "likestatus": False,
+                "pinned": False,
+                "commentable": True,
+            },
+        ],
+        "metadata": {
+            "totalData": 20,
+            "currentPage": 1,
+            "totalPage": 2,
+        },
+    }
+
+    def router(call):
+        if call["url"].endswith("/v2/auth/login"):
+            return FakeResponse(200, _login_payload(TOKEN_1))
+        if call["url"].endswith("/v2/feeds/list"):
+            assert call["method"] == "GET"
+            assert call["params"] == {"currentPage": "1"}
+            assert "nim" not in call["params"]
+            assert "pageSize" not in call["params"]
+            return FakeResponse(200, payload)
+        raise AssertionError(f"Unexpected call: {call}")
+
+    _install_router(monkeypatch, router)
+    result = mytelu.get_feeds()
+
+    assert result == {
+        "page": 1,
+        "total_pages": 2,
+        "total": 20,
+        "feeds": [
+            {
+                "id": 301,
+                "author": {
+                    "username": "budi",
+                    "fullname": "Budi Santoso",
+                    "photo": f"{mytelu.MYTELU_BASE}/uploads/profiles/budi.jpg",
+                },
+                "content": "Halo kampus!",
+                "image": f"{mytelu.MYTELU_BASE}/uploads/feeds/post1.png",
+                "created_at": "2026-10-05 14:20:00",
+                "like_count": 19,
+                "comment_count": 4,
+                "pinned": True,
+                "commentable": False,
+            },
+            {
+                "id": 302,
+                "author": {
+                    "username": "siti",
+                    "fullname": "Siti Aminah",
+                    "photo": "https://cdn.telkomuniversity.ac.id/siti.png",
+                },
+                "content": "Post tanpa lampiran",
+                "image": None,
+                "created_at": "2026-10-05 15:00:00",
+                "like_count": 0,
+                "comment_count": 0,
+                "pinned": False,
+                "commentable": True,
+            },
+        ],
+    }
+    serialized = json.dumps(result)
+    cached_text = (cache_dir / "mytelu-token").read_text(encoding="ascii")
+    assert FAKE_NIK not in serialized and FAKE_NIK not in cached_text
+    assert FAKE_SSO not in serialized and FAKE_SSO not in cached_text
+    assert TOKEN_1 not in serialized
+
+
+def test_get_feed_comments_happy_path_feed_id_and_images(monkeypatch, isolated_mytelu):
+    cache_dir, _ = isolated_mytelu
+    payload = {
+        "success": True,
+        "data": [
+            {
+                "comment_id": "901",
+                "userid": "u-70",
+                "username": "andi",
+                "fullname": "Andi Wijaya",
+                "profile_photo": "uploads/avatar/andi.jpg",
+                "comment_": "Mantap infonya!",
+                "comment_photo": "/uploads/comments/901.png",
+                "created_at": "2026-10-05 16:00:00",
+            },
+            {
+                "comment_id": 902,
+                "userid": "u-71",
+                "username": "rina",
+                "fullname": "Rina Sari",
+                "profile_photo": "https://cdn.telkomuniversity.ac.id/rina.jpg",
+                "comment_": "Terima kasih",
+                "comment_photo": None,
+                "created_at": "2026-10-05 16:05:00",
+            },
+        ],
+        "metadata": {
+            "totalData": 12,
+            "currentPage": 2,
+            "dataPerPage": 5,
+            "totalPage": 3,
+        },
+    }
+
+    def router(call):
+        if call["url"].endswith("/v2/auth/login"):
+            return FakeResponse(200, _login_payload(TOKEN_1))
+        if call["url"].endswith("/v2/feeds/comments/list"):
+            assert call["method"] == "GET"
+            assert call["params"] == {"feedId": "301", "currentPage": "2", "pageSize": "5"}
+            assert "nim" not in call["params"]
+            return FakeResponse(200, payload)
+        raise AssertionError(f"Unexpected call: {call}")
+
+    _install_router(monkeypatch, router)
+    result = mytelu.get_feed_comments(feed_id=301, page=2)
+
+    assert result == {
+        "feed_id": 301,
+        "page": 2,
+        "total_pages": 3,
+        "total": 12,
+        "comments": [
+            {
+                "id": 901,
+                "author": {
+                    "username": "andi",
+                    "fullname": "Andi Wijaya",
+                    "photo": f"{mytelu.MYTELU_BASE}/uploads/avatar/andi.jpg",
+                },
+                "text": "Mantap infonya!",
+                "image": f"{mytelu.MYTELU_BASE}/uploads/comments/901.png",
+                "created_at": "2026-10-05 16:00:00",
+            },
+            {
+                "id": 902,
+                "author": {
+                    "username": "rina",
+                    "fullname": "Rina Sari",
+                    "photo": "https://cdn.telkomuniversity.ac.id/rina.jpg",
+                },
+                "text": "Terima kasih",
+                "image": None,
+                "created_at": "2026-10-05 16:05:00",
+            },
+        ],
+    }
+    serialized = json.dumps(result)
+    cached_text = (cache_dir / "mytelu-token").read_text(encoding="ascii")
+    assert FAKE_NIK not in serialized and FAKE_NIK not in cached_text
+    assert FAKE_SSO not in serialized and FAKE_SSO not in cached_text
+    assert TOKEN_1 not in serialized
+
+
+def test_inject_nim_false_on_new_endpoints_and_true_on_existing_get(monkeypatch):
+    def router(call):
+        url = call["url"]
+        if url.endswith("/v2/auth/login"):
+            return FakeResponse(200, _login_payload(TOKEN_1))
+        if url.endswith("/students-auth/data"):
+            return FakeResponse(200, {"ipk": 3.8, "sks": 60, "tak": 50})
+        if url.endswith("/students-auth/ip/semester/"):
+            return FakeResponse(200, {"ip": 3.9})
+        if url.endswith("/students-auth/sks/semester/"):
+            return FakeResponse(200, {"sks": 20})
+        if url.endswith("/students-auth/nilai"):
+            return FakeResponse(200, [])
+        return FakeResponse(200, {"data": [], "metadata": {}})
+
+    calls = _install_router(monkeypatch, router)
+
+    mytelu.get_notifications(page=1)
+    mytelu.get_news(page=1)
+    mytelu.get_feeds(page=1)
+    mytelu.get_feed_comments(feed_id=77, page=1)
+    mytelu.get_grades(term="2627/1")
+
+    by_path = {c["url"].removeprefix(mytelu.MYTELU_BASE): c for c in calls}
+    for path in (
+        "/v2/notifications/user-list",
+        "/v2/news/list",
+        "/v2/feeds/list",
+        "/v2/feeds/comments/list",
+    ):
+        assert "nim" not in by_path[path]["params"]
+
+    assert by_path["/students-auth/data"]["params"] == {"nim": FAKE_NIM}
+    assert by_path["/students-auth/nilai"]["params"]["nim"] == FAKE_NIM
+
+
+@pytest.mark.parametrize(
+    "empty_payload",
+    [
+        {},
+        {"success": True, "data": []},
+        {"success": True, "data": None},
+        {"message": "Data tidak ditemukan"},
+    ],
+)
+def test_new_endpoints_handle_empty_or_missing_data(monkeypatch, empty_payload):
+    def router(call):
+        if call["url"].endswith("/v2/auth/login"):
+            return FakeResponse(200, _login_payload(TOKEN_1))
+        return FakeResponse(200, empty_payload)
+
+    _install_router(monkeypatch, router)
+
+    assert mytelu.get_notifications(page=4) == {
+        "page": 4,
+        "total_pages": None,
+        "total": None,
+        "notifications": [],
+    }
+    assert mytelu.get_news(page=5) == {
+        "page": 5,
+        "total_pages": None,
+        "total": None,
+        "news": [],
+    }
+    assert mytelu.get_feeds(page=6) == {
+        "page": 6,
+        "total_pages": None,
+        "total": None,
+        "feeds": [],
+    }
+    assert mytelu.get_feed_comments(feed_id=404, page=7) == {
+        "feed_id": 404,
+        "page": 7,
+        "total_pages": None,
+        "total": None,
+        "comments": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("endpoint_path", "call_fn", "item_key", "sample_row"),
+    [
+        (
+            "/v2/notifications/user-list",
+            lambda: mytelu.get_notifications(page=2),
+            "notifications",
+            {"id": 1, "title": "Notif", "body": "Body"},
+        ),
+        (
+            "/v2/news/list",
+            lambda: mytelu.get_news(page=2),
+            "news",
+            {"id": 2, "title": "Berita", "content": "Isi"},
+        ),
+        (
+            "/v2/feeds/list",
+            lambda: mytelu.get_feeds(page=2),
+            "feeds",
+            {"id": 3, "username": "u", "fullname": "User", "content": "Post"},
+        ),
+        (
+            "/v2/feeds/comments/list",
+            lambda: mytelu.get_feed_comments(feed_id=10, page=2),
+            "comments",
+            {"comment_id": 4, "username": "u", "fullname": "User", "comment_": "Hi"},
+        ),
+    ],
+)
+def test_new_endpoints_401_triggers_single_relogin_and_retry(
+    monkeypatch,
+    isolated_mytelu,
+    endpoint_path,
+    call_fn,
+    item_key,
+    sample_row,
+):
+    cache_dir, _ = isolated_mytelu
+    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (cache_dir / "mytelu-token").write_text(TOKEN_WITH_NIM, encoding="ascii")
+
+    login_calls = 0
+    endpoint_calls = 0
+
+    def router(call):
+        nonlocal login_calls, endpoint_calls
+        if call["url"].endswith("/v2/auth/login"):
+            login_calls += 1
+            assert "fcmToken" not in call["data"]
+            return FakeResponse(200, _login_payload(TOKEN_2))
+        if call["url"].endswith(endpoint_path):
+            endpoint_calls += 1
+            assert "nim" not in call["params"]
+            if endpoint_calls == 1:
+                assert call["headers"]["Authorization"] == f"Bearer {TOKEN_WITH_NIM}"
+                return FakeResponse(401, text="Unauthorized")
+            assert call["headers"]["Authorization"] == f"Bearer {TOKEN_2}"
+            return FakeResponse(
+                200,
+                {
+                    "success": True,
+                    "data": [sample_row],
+                    "metadata": {"currentPage": 2, "totalPage": 4, "totalData": 40},
+                },
+            )
+        raise AssertionError(f"Unexpected call: {call}")
+
+    _install_router(monkeypatch, router)
+    result = call_fn()
+
+    assert login_calls == 1
+    assert endpoint_calls == 2
+    assert result["page"] == 2
+    assert result["total_pages"] == 4
+    assert result["total"] == 40
+    assert len(result[item_key]) == 1
+    assert (cache_dir / "mytelu-token").read_text(encoding="ascii") == TOKEN_2
+    serialized = json.dumps(result)
+    assert FAKE_NIK not in serialized
+    assert FAKE_SSO not in serialized
+    assert TOKEN_2 not in serialized

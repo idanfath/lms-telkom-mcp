@@ -182,6 +182,48 @@ def _to_float_or_none(value: Any) -> float | None:
         return None
 
 
+def _to_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y"}
+    return bool(value)
+
+
+def _abs_media(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if raw.lower().startswith(("http://", "https://")):
+        return raw
+    return f"{MYTELU_BASE}/" + raw.lstrip("/")
+
+
+def _extract_page_meta(
+    payload: dict[str, Any],
+    requested_page: int,
+) -> tuple[int, int | None, int | None]:
+    meta = payload.get("metadata")
+    if not isinstance(meta, dict):
+        return requested_page, None, None
+    current = _to_int_or_none(meta.get("currentPage"))
+    page = current if current is not None else requested_page
+    total_pages = _to_int_or_none(meta.get("totalPage"))
+    total = _to_int_or_none(meta.get("totalData"))
+    return page, total_pages, total
+
+
+def _extract_data_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = payload.get("data")
+    if not isinstance(raw, list):
+        return []
+    return [row for row in raw if isinstance(row, dict)]
+
+
 def _is_unauthorized(response: Any) -> bool:
     if getattr(response, "status_code", None) == 401:
         return True
@@ -380,13 +422,22 @@ class MyTeluClient:
         params: dict[str, Any] | None = None,
         data: dict[str, Any] | None = None,
         allow_400_empty: bool = False,
+        inject_nim: bool = True,
     ) -> Any:
         with self._lock:
             token, nim = self._ensure_auth()
             retried = False
             while True:
-                req_params = {"nim": nim, **(params or {})} if method == "GET" else params
-                req_data = {"studentID": nim, **(data or {})} if method == "POST" else data
+                req_params = (
+                    {"nim": nim, **(params or {})}
+                    if method == "GET" and inject_nim
+                    else params
+                )
+                req_data = (
+                    {"studentID": nim, **(data or {})}
+                    if method == "POST" and inject_nim
+                    else data
+                )
                 response = self._raw_request(
                     method,
                     path,
@@ -421,8 +472,15 @@ class MyTeluClient:
         *,
         params: dict[str, Any] | None = None,
         data: dict[str, Any] | None = None,
+        inject_nim: bool = True,
     ) -> list[dict[str, Any]]:
-        payload = self._request(method, path, params=params, data=data)
+        payload = self._request(
+            method,
+            path,
+            params=params,
+            data=data,
+            inject_nim=inject_nim,
+        )
         if payload is None or payload == {} or _is_not_found(payload):
             return []
         if not isinstance(payload, list):
@@ -437,6 +495,7 @@ class MyTeluClient:
         params: dict[str, Any] | None = None,
         data: dict[str, Any] | None = None,
         allow_400_empty: bool = False,
+        inject_nim: bool = True,
     ) -> dict[str, Any]:
         payload = self._request(
             method,
@@ -444,6 +503,7 @@ class MyTeluClient:
             params=params,
             data=data,
             allow_400_empty=allow_400_empty,
+            inject_nim=inject_nim,
         )
         if payload is None or _is_not_found(payload):
             return {}
@@ -606,6 +666,130 @@ class MyTeluClient:
             "classes": classes,
         }
 
+    def get_notifications(self, page: int = 1) -> dict[str, Any]:
+        payload = self._request_dict(
+            "GET",
+            "/v2/notifications/user-list",
+            params={"currentPage": str(page), "pageSize": "15"},
+            inject_nim=False,
+        )
+        current_page, total_pages, total = _extract_page_meta(payload, page)
+        rows = _extract_data_rows(payload)
+        notifications = [
+            {
+                "id": _to_int_or_raw(row.get("id")),
+                "title": str(row.get("title") or ""),
+                "body": str(row.get("body") or ""),
+                "topic": str(row.get("topic") or ""),
+                "timestamp": str(row.get("timestamp") or ""),
+                "author": str(row.get("author") or ""),
+                "image": _abs_media(row.get("image")),
+                "read_count": _to_int(row.get("readCounter"), 0),
+            }
+            for row in rows
+        ]
+        return {
+            "page": current_page,
+            "total_pages": total_pages,
+            "total": total,
+            "notifications": notifications,
+        }
+
+    def get_news(self, page: int = 1) -> dict[str, Any]:
+        payload = self._request_dict(
+            "GET",
+            "/v2/news/list",
+            params={"currentPage": str(page), "pageSize": "10"},
+            inject_nim=False,
+        )
+        current_page, total_pages, total = _extract_page_meta(payload, page)
+        rows = _extract_data_rows(payload)
+        news = [
+            {
+                "id": _to_int_or_raw(row.get("id")),
+                "title": str(row.get("title") or ""),
+                "content": str(row.get("content") or ""),
+                "category": str(row.get("category") or ""),
+                "author": str(row.get("author") or ""),
+                "image": _abs_media(row.get("image")),
+                "created_at": str(row.get("created_at") or ""),
+                "updated_at": str(row.get("updated_at") or ""),
+                "total_reader": _to_int(row.get("totalReader"), 0),
+            }
+            for row in rows
+        ]
+        return {
+            "page": current_page,
+            "total_pages": total_pages,
+            "total": total,
+            "news": news,
+        }
+
+    def get_feeds(self, page: int = 1) -> dict[str, Any]:
+        payload = self._request_dict(
+            "GET",
+            "/v2/feeds/list",
+            params={"currentPage": str(page)},
+            inject_nim=False,
+        )
+        current_page, total_pages, total = _extract_page_meta(payload, page)
+        rows = _extract_data_rows(payload)
+        feeds = [
+            {
+                "id": _to_int_or_raw(row.get("id")),
+                "author": {
+                    "username": str(row.get("username") or ""),
+                    "fullname": str(row.get("fullname") or ""),
+                    "photo": _abs_media(row.get("photo")),
+                },
+                "content": str(row.get("content") or ""),
+                "image": _abs_media(row.get("image")),
+                "created_at": str(row.get("created_at") or ""),
+                "like_count": _to_int(row.get("likecount"), 0),
+                "comment_count": _to_int(row.get("commentcount"), 0),
+                "pinned": _to_bool(row.get("pinned")),
+                "commentable": _to_bool(row.get("commentable")),
+            }
+            for row in rows
+        ]
+        return {
+            "page": current_page,
+            "total_pages": total_pages,
+            "total": total,
+            "feeds": feeds,
+        }
+
+    def get_feed_comments(self, feed_id: int, page: int = 1) -> dict[str, Any]:
+        payload = self._request_dict(
+            "GET",
+            "/v2/feeds/comments/list",
+            params={"feedId": str(feed_id), "currentPage": str(page), "pageSize": "5"},
+            inject_nim=False,
+        )
+        current_page, total_pages, total = _extract_page_meta(payload, page)
+        rows = _extract_data_rows(payload)
+        comments = [
+            {
+                "id": _to_int_or_raw(row.get("comment_id")),
+                "author": {
+                    "username": str(row.get("username") or ""),
+                    "fullname": str(row.get("fullname") or ""),
+                    "photo": _abs_media(row.get("profile_photo")),
+                },
+                "text": str(row.get("comment_") or ""),
+                "image": _abs_media(row.get("comment_photo")),
+                "created_at": str(row.get("created_at") or ""),
+            }
+            for row in rows
+        ]
+        return {
+            "feed_id": feed_id,
+            "page": current_page,
+            "total_pages": total_pages,
+            "total": total,
+            "comments": comments,
+        }
+
 
 def get_attendance(term: str | None = None) -> dict[str, Any]:
     """Fetch attendance summary per course for the given or current term."""
@@ -629,3 +813,27 @@ def get_schedule(day: str | None = None) -> dict[str, Any]:
     """Fetch weekly or single-day class schedule."""
     with MyTeluClient() as client:
         return client.get_schedule(day=day)
+
+
+def get_notifications(page: int = 1) -> dict[str, Any]:
+    """Fetch paginated My Tel-U user notifications."""
+    with MyTeluClient() as client:
+        return client.get_notifications(page=page)
+
+
+def get_news(page: int = 1) -> dict[str, Any]:
+    """Fetch paginated Telkom University campus news articles."""
+    with MyTeluClient() as client:
+        return client.get_news(page=page)
+
+
+def get_feeds(page: int = 1) -> dict[str, Any]:
+    """Fetch paginated My Tel-U campus social feed posts."""
+    with MyTeluClient() as client:
+        return client.get_feeds(page=page)
+
+
+def get_feed_comments(feed_id: int, page: int = 1) -> dict[str, Any]:
+    """Fetch paginated comments for a My Tel-U feed post."""
+    with MyTeluClient() as client:
+        return client.get_feed_comments(feed_id=feed_id, page=page)

@@ -484,3 +484,40 @@ async def lms_get_schedule(
     per course. Pass a day name for one day, or omit for the whole week.
     """
     return await _run_mytelu(mytelu.get_schedule, day=day)
+
+
+MyteluPage = Annotated[int, Field(ge=1, description="1-based page number. Defaults to the first page.")]
+
+
+@mcp.tool(annotations=READ)
+async def lms_get_news(page: MyteluPage = 1) -> Result:
+    """Campus news articles from My Tel-U (the academic portal, separate from the Moodle LMS):
+    title, content, category, author, image URL and reader count, newest first. Paginated
+    (10 per page); use total_pages to fetch more.
+    """
+    return await _run_mytelu(mytelu.get_news, page=page)
+
+
+@mcp.tool(annotations=READ)
+async def lms_get_feeds(page: MyteluPage = 1) -> Result:
+    """Campus social feed posts from My Tel-U: each post's author (username, fullname, photo),
+    content, image URL, like and comment counts, and pinned/commentable flags. Paginated; use the
+    post id with lms_get_feed_comments to read its comments.
+    """
+    return await _run_mytelu(mytelu.get_feeds, page=page)
+
+
+@mcp.tool(annotations=READ)
+async def lms_get_feed_comments(feed_id: PositiveInt, page: MyteluPage = 1) -> Result:
+    """Comments on one My Tel-U feed post: each comment's author (username, fullname, photo),
+    text, image URL and time. Pass the feed_id from lms_get_feeds. Paginated (5 per page).
+    """
+    return await _run_mytelu(mytelu.get_feed_comments, feed_id, page=page)
+
+
+@mcp.tool(annotations=READ)
+async def lms_get_notifications(page: MyteluPage = 1) -> Result:
+    """Notifications from My Tel-U (the academic portal, separate from the Moodle LMS): title, body,
+    topic, author, timestamp, image URL and read count, newest first. Paginated (15 per page).
+    """
+    return await _run_mytelu(mytelu.get_notifications, page=page)

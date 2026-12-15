@@ -44,6 +44,10 @@ def test_tool_catalog():
         "get_attendance_detail",
         "get_grades",
         "get_schedule",
+        "get_news",
+        "get_feeds",
+        "get_feed_comments",
+        "get_notifications",
     }
     writes = {
         "download_course_files",
